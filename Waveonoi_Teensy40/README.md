@@ -55,11 +55,34 @@ https://www.pjrc.com/teensy/td_libs_MIDI.html:
  DIN pin 2 (shield) and 6N138 pins 1, 4, 7: not connected
 ```
 
+### MIDI out (optional): let the piano play the notes
+
+A second socket wired to Teensy pin 17 (Serial4 TX) lets the piano sound notes
+that don't come from its own keys. Connect a MIDI cable to the RD-150's
+**MIDI IN**.
+
+```
+ Teensy 4.0                        MIDI socket (female) -> piano MIDI IN
+ 3.3V ---------[47R]-------------- DIN pin 4
+ pin 17 (TX4) -[47R]-------------- DIN pin 5
+ GND ----------------------------- DIN pin 2
+```
+
+What goes out:
+- Notes from USB (`sim/piano.py`, `aplaymidi`) and from the built-in demo pianist.
+  Turn **Sound** off in `sim/piano.py` if you only want to hear the piano.
+- Notes you play on the piano are not sent back. If the piano echoes received
+  notes on its MIDI OUT, the Teensy ignores the echo.
+- Channel: follows the channel the piano transmits on (1 by default).
+- Not sent: channel-10 drums and program changes, so a MIDI file can't change
+  the piano's tone.
+- `midiout` in the console switches this off.
+
 You can test everything before the circuit is built. With `-D USB_MIDI_SERIAL`
 the Teensy is also a USB MIDI device:
 
 ```
-python3 sim/piano.py                        # virtual piano: mouse or laptop keyboard
+python3 sim/piano.py                        # virtual piano with sound; plays songs too
 aplaymidi -l                                # find the Teensy's port, e.g. 24:0
 python3 sim/make_test_midi.py               # writes sim/midi/keys.mid and playing.mid
 aplaymidi -p 24:0 sim/midi/keys.mid         # calibration sweep (use with `cal`)
@@ -99,14 +122,22 @@ The animation engine (`src/engine`) is plain C++, so it also runs on a PC.
 Animations can be developed and previewed without the wall:
 
 ```
-make -C sim
+make -C sim                                  # builds sim/sim and sim/synth
 sim/sim map out.png                          # derived network, junctions, cells
 sim/sim video veins demo out/veins.mp4       # MP4 preview
 sim/sim video all demo out/showreel.mp4      # every animation, 12 s each
 sim/sim sheet coral pedal out/coral.png 1,3,5  # stills at given seconds
+sim/sim export demo sim/midi/demo.mid 120    # the demo pianist's song as MIDI
+sim/synth --render sim/midi/demo.mid out.wav # piano sound for a MIDI file
 ```
 
 Scripts: `single`, `chord`, `run`, `pedal`, `demo`, or a path to any `.mid` file.
+
+`sim/piano.py` is a virtual piano for the wall. Notes from the mouse or
+laptop keyboard go to the Teensy and to `sim/synth`, a small modelled piano
+that plays through PipeWire. **Play song** plays `sim/midi/demo.mid`, the
+showreel's music; **Open MIDI...** plays any other file. Songs drive the wall,
+the speakers and the on-screen keys together.
 
 ## Code layout
 

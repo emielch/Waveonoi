@@ -44,6 +44,7 @@ void printHelp() {
 	    "idle <seconds>  silence before the ambient glow\n"
 	    "pc              toggle: MIDI program change selects the animation\n"
 	    "mon             toggle MIDI monitor\n"
+	    "midiout         toggle: play USB and demo notes on the piano (MIDI out, pin 17)\n"
 	    "stat            frame rate, render time, voices\n"
 	    "save            store settings now\n"
 	    "defaults        restore default settings\n"
@@ -109,11 +110,16 @@ void runCommand(char* line) {
 	} else if (!strcmp(cmd, "mon")) {
 		midiMonitor = !midiMonitor;
 		Serial.println(midiMonitor ? "MIDI monitor on" : "MIDI monitor off");
+	} else if (!strcmp(cmd, "midiout")) {
+		if (midiOut) sendToPiano(0xB0, 123, 0);  // release anything still sounding
+		midiOut = !midiOut;
+		Serial.printf("MIDI out to the piano %s (channel %d)\n", midiOut ? "on" : "off", outChannel);
 	} else if (!strcmp(cmd, "stat")) {
 		int voices = 0;
 		for (int i = 0; i < wv::kMaxVoices; i++) voices += engine.voices[i].alive();
-		Serial.printf("fps %.0f  render %lu us  voices %d  pedal %s  piano %s\n", getFPS(), renderMicros, voices,
-		              engine.pedalDown ? "down" : "up", activeSensing ? "connected" : "-");
+		Serial.printf("fps %.0f  render %lu us  voices %d  pedal %s  piano %s  midi out %s ch %d\n", getFPS(),
+		              renderMicros, voices, engine.pedalDown ? "down" : "up", activeSensing ? "connected" : "-",
+		              midiOut ? "on" : "off", outChannel);
 	} else if (!strcmp(cmd, "save")) {
 		changed = true;
 	} else if (!strcmp(cmd, "defaults")) {

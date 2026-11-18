@@ -1,17 +1,20 @@
-# Desktop simulator: builds the firmware's engine for the PC.
-#   make -C sim            build ./sim/sim
-#   ./sim/sim              usage
+# Desktop tools for the wall:
+#   make -C sim            build ./sim/sim (simulator) and ./sim/synth (piano sound)
 CXX ?= g++
 CXXFLAGS ?= -O2 -g -std=c++17 -Wall -Wextra -Wno-unused-parameter
 ENGINE := $(wildcard ../src/engine/*.cpp ../src/engine/modes/*.cpp)
 SRC := sim.cpp Smf.cpp $(ENGINE)
-HDR := $(wildcard ../src/engine/*.h ../src/*.h *.h)
-OUT ?= out
+HDR := $(wildcard ../src/engine/*.h ../src/engine/modes/*.h ../src/*.h *.h)
+
+all: sim synth
 
 sim: $(SRC) $(HDR)
 	$(CXX) $(CXXFLAGS) -o $@ $(SRC)
 
-clean:
-	rm -f sim
+synth: synth.cpp Smf.cpp Smf.h
+	$(CXX) $(CXXFLAGS) -O3 -o $@ synth.cpp Smf.cpp
 
-.PHONY: clean
+clean:
+	rm -f sim synth
+
+.PHONY: all clean

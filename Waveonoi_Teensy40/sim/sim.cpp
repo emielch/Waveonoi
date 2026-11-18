@@ -7,6 +7,7 @@
 //   sim video <mode> <script> <out.mp4> [seconds]       MP4 preview
 //   sim sheet <mode> <script> <out.png> <t1,t2,...>      contact sheet of moments
 //   sim bench <mode> <script>                            engine timing only
+//   sim export <script> <out.mid> [seconds]              save a script (or the demo) as MIDI
 //
 // <mode>   number (1 = first) or name prefix, e.g. "ripples", "veins"
 // <script> single | chord | run | pedal | demo | path/to/file.mid
@@ -234,6 +235,42 @@ static void dispatch(const MidiEvent& e) {
   if (e.type == 0xC0) engine.programChange(e.a);
 }
 
+// ------------------------------------------------------------------ export
+
+static double gNow = 0;  // simulation time of the step being rendered
+static std::vector<MidiEvent> recorded;
+static void recordTap(void*, uint8_t s, uint8_t a, uint8_t b) { recorded.push_back({gNow, s, a, b}); }
+
+static bool writeSmf(const std::string& path, std::vector<MidiEvent> ev) {
+  std::stable_sort(ev.begin(), ev.end(), [](const MidiEvent& a, const MidiEvent& b) { return a.t < b.t; });
+  std::vector<unsigned char> trk = {0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20};  // 120 bpm
+  long last = 0;
+  for (const MidiEvent& e : ev) {
+    long tick = std::lround(e.t * 960.0), d = tick - last;  // 480 ticks per beat at 120 bpm
+    last = tick;
+    unsigned char v[4];
+    int n = 0;
+    v[n++] = d & 0x7F;
+    while (d >>= 7) v[n++] = 0x80 | (d & 0x7F);
+    while (n) trk.push_back(v[--n]);
+    trk.push_back((unsigned char)e.type);
+    trk.push_back((unsigned char)e.a);
+    trk.push_back((unsigned char)e.b);
+  }
+  for (unsigned char c : {0x00, 0xFF, 0x2F, 0x00}) trk.push_back(c);
+  FILE* f = fopen(path.c_str(), "wb");
+  if (!f) return false;
+  const unsigned char hdr[] = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0, 'M', 'T', 'r', 'k'};
+  fwrite(hdr, 1, sizeof hdr, f);
+  size_t len = trk.size();
+  const unsigned char l[] = {(unsigned char)(len >> 24), (unsigned char)(len >> 16), (unsigned char)(len >> 8),
+                             (unsigned char)len};
+  fwrite(l, 1, 4, f);
+  fwrite(trk.data(), 1, len, f);
+  fclose(f);
+  return true;
+}
+
 // ------------------------------------------------------------------ running
 
 struct Runner {
@@ -245,6 +282,7 @@ struct Runner {
   void advanceTo(double target) {
     while (t + kStep <= target + 1e-9) {
       while (next < events.size() && events[next].t <= t) dispatch(events[next++]);
+      gNow = t;
       auto a = std::chrono::steady_clock::now();
       engine.render((float)kStep);
       double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
@@ -362,6 +400,21 @@ int main(int argc, char** argv) {
   std::string cmd = argv[1];
   if (cmd == "map") return cmdMap(argv[2]);
   if (argc < 4) return 1;
+  if (cmd == "export") {  // sim export <script> <out.mid> [seconds]
+    if (!loadScript(argv[2])) return 1;
+    if (scriptDemo) {  // record what the demo pianist plays
+      double len = argc >= 5 ? atof(argv[4]) : 120.0;
+      engine.demo.setTap(recordTap, nullptr);
+      startRun(0);
+      Runner run;
+      run.advanceTo(len);
+      engine.demo.stop(engine);
+      events = recorded;
+    }
+    if (!writeSmf(argv[3], events)) return 1;
+    fprintf(stderr, "wrote %s: %zu events\n", argv[3], events.size());
+    return 0;
+  }
 
   bool cycle = std::string(argv[2]) == "all";  // showreel: next mode every 12 s
   int mode = cycle ? 0 : findMode(argv[2]);

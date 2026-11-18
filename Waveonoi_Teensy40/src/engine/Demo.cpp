@@ -19,6 +19,21 @@ static const int8_t kChords[][4] = {
 static const int8_t kProgression[] = {0, 1, 2, 3, 0, 1, 4, 5};
 static const int8_t kScale[] = {0, 2, 3, 5, 7, 8, 11};  // A harmonic minor, from A
 
+void Demo::keyOn(Engine& e, int note, int vel) {
+  e.noteOn(note, vel);
+  if (tap) tap(tapCtx, 0x90, (uint8_t)note, (uint8_t)vel);
+}
+
+void Demo::keyOff(Engine& e, int note) {
+  e.noteOff(note);
+  if (tap) tap(tapCtx, 0x80, (uint8_t)note, 0);
+}
+
+void Demo::pedal(Engine& e, bool down) {
+  e.sustain(down);
+  if (tap) tap(tapCtx, 0xB0, 64, down ? 127 : 0);
+}
+
 void Demo::start(uint32_t seed) {
   on = true;
   t = 0.f;
@@ -31,21 +46,21 @@ void Demo::start(uint32_t seed) {
 void Demo::stop(Engine& e) {
   if (!on) return;
   on = false;
-  for (int k = 0; k < nOff; k++) e.noteOff(offs[k].note);
+  for (int k = 0; k < nOff; k++) keyOff(e, offs[k].note);
   nOff = 0;
-  e.sustain(false);
+  pedal(e, false);
 }
 
 void Demo::play(Engine& e, int note, int vel, float dur) {
   if (note < 21 || note > 108) return;
   for (int k = 0; k < nOff; k++)
     if (offs[k].note == note) {  // re-strike: release the old one first
-      e.noteOff(note);
+      keyOff(e, note);
       offs[k] = offs[--nOff];
       break;
     }
   if (nOff >= 64) return;
-  e.noteOn(note, vel < 1 ? 1 : (vel > 127 ? 127 : vel));
+  keyOn(e, note, vel < 1 ? 1 : (vel > 127 ? 127 : vel));
   offs[nOff++] = Off{t + dur, (uint8_t)note};
 }
 
@@ -54,7 +69,7 @@ void Demo::update(Engine& e, float dt) {
   t += dt;
   for (int k = 0; k < nOff;) {
     if (offs[k].t <= t) {
-      e.noteOff(offs[k].note);
+      keyOff(e, offs[k].note);
       offs[k] = offs[--nOff];
     } else {
       k++;
@@ -66,8 +81,8 @@ void Demo::update(Engine& e, float dt) {
     const int8_t* ch = kChords[kProgression[bar % 8]];
     int section = (bar / 8) % 3;  // 0 calm, 1 flowing, 2 bright
     if (s == 0) {
-      e.sustain(false);
-      e.sustain(true);
+      pedal(e, false);
+      pedal(e, true);
       play(e, ch[3], 70 + rng.below(30), kStep * 15);
       for (int k = 0; k < 3; k++) play(e, ch[k], 45 + rng.below(25) + section * 10, kStep * 14);
     }

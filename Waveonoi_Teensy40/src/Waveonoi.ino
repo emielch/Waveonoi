@@ -36,6 +36,8 @@ float fadeSpd = 20;
 
 // Shared between the .ino files (they are concatenated after this one).
 bool midiMonitor = false;
+bool midiOut = true;         // send USB and demo notes to the piano's MIDI IN
+uint8_t outChannel = 1;      // follows the channel the piano transmits on
 bool activeSensing = false;  // the piano's DIN MIDI is connected
 elapsedMillis sinceSensing;
 float dt = 0;
@@ -44,10 +46,10 @@ uint32_t renderMicros = 0;
 void setup() {
 	Serial1.begin(115200);
 	strip.begin();
-	midiBegin();
 	loadSettings();
 	wv::Settings s = engine.settings;
 	engine.begin(leds, ledAm, ledsPerStrip, s);
+	midiBegin();
 	delay(300);
 	Serial.printf("Waveonoi: %d LEDs, %d cells, %d segments, mode %d (%s). Type 'help'.\n", engine.map.n,
 	              engine.map.cellCount, engine.map.edgeCount, engine.mode() + 1, engine.modeName(engine.mode()));

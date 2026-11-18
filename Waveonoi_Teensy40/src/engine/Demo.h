@@ -9,12 +9,25 @@ class Engine;
 // Used by the `demo` console command and by the simulator.
 class Demo {
  public:
+  // Optional listener for every MIDI-style event the demo plays (used to
+  // record the demo as a MIDI file).
+  typedef void (*Tap)(void* ctx, uint8_t status, uint8_t d1, uint8_t d2);
+  void setTap(Tap t, void* ctx) {
+    tap = t;
+    tapCtx = ctx;
+  }
+
   bool active() const { return on; }
   void start(uint32_t seed = 1);
   void stop(Engine& e);
   void update(Engine& e, float dt);
 
  private:
+  Tap tap = nullptr;
+  void* tapCtx = nullptr;
+  void keyOn(Engine& e, int note, int vel);
+  void keyOff(Engine& e, int note);
+  void pedal(Engine& e, bool down);
   struct Off {
     float t;
     uint8_t note;
