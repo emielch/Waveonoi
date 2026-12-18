@@ -27,13 +27,22 @@ void parseSerial() {
 	if (messID == 1) parseMasterSwitch();
 	if (messID == 2) parseEpoch();
 	if (messID == 3) parseTimer();
-	if (messID == 4) parseMode();
+	if (messID == 4) parseScene();
+	if (messID == 5) parseParty();
 }
 
-void parseMode() {  // "4,<mode>" with mode counting from 1
+void parseParty() {  // "5,<0|1>": party mode off / on
 	char* tok = strtok(0, ",");
 	if (!tok) return;
-	engine.setMode(atoi(tok) - 1);
+	engine.setParty(atoi(tok) != 0);
+	if (engine.settings.party) engine.sinceNote = 1e6f;
+	saveSettings();
+}
+
+void parseScene() {  // "4,<scene>": 0 = automatic, 1.. = always that scene
+	char* tok = strtok(0, ",");
+	if (!tok) return;
+	engine.setScene(atoi(tok));
 	saveSettings();
 }
 

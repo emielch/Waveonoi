@@ -10,6 +10,7 @@ constexpr int kMaxNbr = 4;        // graph neighbours per LED
 constexpr int kMaxVoices = 32;
 constexpr int kMaxEdges = 256;    // strip segments between junctions
 constexpr int kMaxCells = 120;    // Voronoi cells (faces of the strip network)
+constexpr int kMaxNodes = 160;    // junctions, bends and open ends
 constexpr int kFieldSlots = 24;   // cached geodesic distance fields
 constexpr uint16_t kNone = 0xFFFF;
 

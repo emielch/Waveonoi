@@ -17,7 +17,7 @@ void FieldCache::invalidate() {
   }
 }
 
-int FieldCache::acquire(int k, const WallMap& map, float u0, float v0) {
+int FieldCache::acquire(int k, const WallMap& map, float u0, float v0, int near) {
   clock++;
   for (int s = 0; s < kFieldSlots; s++)
     if (key[s] == k) {
@@ -25,6 +25,22 @@ int FieldCache::acquire(int k, const WallMap& map, float u0, float v0) {
       stamp[s] = clock;
       return s;
     }
+  if (computed >= kPerFrame) {  // over budget: borrow the closest cached field
+    int best = -1, bd = near + 1;
+    for (int s = 0; s < kFieldSlots; s++) {
+      int d = key[s] < 0 ? 1 << 20 : (key[s] > k ? key[s] - k : k - key[s]);
+      if (d < bd) {
+        bd = d;
+        best = s;
+      }
+    }
+    if (best >= 0) {
+      refs[best]++;
+      stamp[best] = clock;
+    }
+    return best;
+  }
+  computed++;
   int best = -1;
   for (int s = 0; s < kFieldSlots; s++)
     if (refs[s] == 0 && (best < 0 || stamp[s] < stamp[best])) best = s;

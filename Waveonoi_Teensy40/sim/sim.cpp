@@ -3,14 +3,19 @@
 // Runs the firmware's engine (../src/engine) on the real LED layout and draws
 // the wall as it looks through the curtain. Usage:
 //
-//   sim map   <out.png>                                 network / cells debug image
-//   sim video <mode> <script> <out.mp4> [seconds]       MP4 preview
-//   sim sheet <mode> <script> <out.png> <t1,t2,...>      contact sheet of moments
-//   sim bench <mode> <script>                            engine timing only
-//   sim export <script> <out.mid> [seconds]              save a script (or the demo) as MIDI
+//   sim map        <out.png>                                    network / cells debug image
+//   sim video      <target> <script> <out.mp4> [seconds] [clean] MP4 preview (clean = no HUD)
+//   sim sheet      <target> <script> <out.png> <t1,t2,...>      stills at given seconds
+//   sim storyboard <target> <script> <out.png> [frames]         stills spread over the script
+//   sim analyze    <target> <script> [every]                    timeline: energy, key, scene, light
+//   sim bench      <target> <script>                            engine timing only
+//   sim export     <script> <out.mid> [seconds]                 save a script (or the demo) as MIDI
+//   sim soak       <target> <hours> [fps]                       run the show for hours, statistics per act
 //
-// <mode>   number (1 = first) or name prefix, e.g. "ripples", "veins"
-// <script> single | chord | run | pedal | demo | path/to/file.mid
+// <target> auto | a scene name (lanterns, storm, ...) | solo:<instrument> (solo:veins)
+//          | party[@palette] (the show) | act:<name>[@palette] (one act of the show)
+//          | tour[:seconds] (every act of the show in turn, 14 s each)
+// <script> single | chord | run | pedal | hold | standby | idle | visit | demo | path/to/file.mid
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -21,16 +26,17 @@
 #include <vector>
 
 #include "../src/engine/Engine.h"
-#include "../src/ledLayout.h"
+#include "../src/wallLayout.h"
 #include "Smf.h"
 
 using namespace wv;
 
 static Engine engine;
-static constexpr int kLedsPerStrip = 227;
 static constexpr float S = 2.f;  // image pixels per wall unit
 static constexpr int M = 24;     // margin
 static constexpr int KB = 40;    // keyboard strip
+static constexpr int HUD = 30;   // info strip above the wall
+static bool hud = true;
 
 // ------------------------------------------------------------------ images
 
@@ -97,9 +103,9 @@ static bool writePng(const Image& img, const std::string& path, float scale = 1.
 }
 
 static float wallX(float u) { return M + u * S; }
-static float wallY(float v) { return M + (engine.map.vMax - v) * S; }
+static float wallY(float v) { return M + HUD + (engine.map.vMax - v) * S; }
 static int imgW() { return (int)(engine.map.uMax * S) + 2 * M; }
-static int imgH() { return (int)(engine.map.vMax * S) + 2 * M + KB; }
+static int imgH() { return (int)(engine.map.vMax * S) + 2 * M + KB + HUD; }
 
 static float byteToLinear(uint8_t b) {
   float L = b / 2.55f;
@@ -172,11 +178,100 @@ static void drawKeyboard(Image& img) {
   if (engine.pedalDown) img.dot(M + 10, (y0 + y1) / 2, 4, 0.6f, 0.6f, 0.6f);
 }
 
+
+// ------------------------------------------------------------------ HUD
+
+// 3x5 pixel font: 15 bits per glyph, rows top to bottom.
+static uint16_t glyph(char c) {
+  static const struct {
+    char c;
+    const char* bits;
+  } kFont[] = {
+      {'0', "111101101101111"}, {'1', "010110010010111"}, {'2', "111001111100111"}, {'3', "111001111001111"},
+      {'4', "101101111001001"}, {'5', "111100111001111"}, {'6', "111100111101111"}, {'7', "111001010010010"},
+      {'8', "111101111101111"}, {'9', "111101111001111"}, {'A', "010101111101101"}, {'B', "110101110101110"},
+      {'C', "011100100100011"}, {'D', "110101101101110"}, {'E', "111100110100111"}, {'F', "111100110100100"},
+      {'G', "011100101101011"}, {'H', "101101111101101"}, {'I', "111010010010111"}, {'J', "001001001101010"},
+      {'K', "101101110101101"}, {'L', "100100100100111"}, {'M', "101111111101101"}, {'N', "110101101101101"},
+      {'O', "010101101101010"}, {'P', "110101110100100"}, {'Q', "010101101110011"}, {'R', "110101110101101"},
+      {'S', "011100010001110"}, {'T', "111010010010010"}, {'U', "101101101101111"}, {'V', "101101101101010"},
+      {'W', "101101111111101"}, {'X', "101101010101101"}, {'Y', "101101010010010"}, {'Z', "111001010100111"},
+      {'.', "000000000000010"}, {':', "000010000010000"}, {'-', "000000111000000"}, {'/', "001001010100100"},
+      {'%', "101001010100101"}, {'(', "010100100100010"}, {')', "010001001001010"}, {',', "000000000010100"},
+      {'>', "100010001010100"}, {'+', "000010111010000"}, {'#', "101111101111101"},
+  };
+  if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+  for (const auto& g : kFont)
+    if (g.c == c) {
+      uint16_t v = 0;
+      for (int k = 0; k < 15; k++) v = (uint16_t)(v << 1 | (g.bits[k] == '1'));
+      return v;
+    }
+  return 0;
+}
+
+static int text(Image& img, int x, int y, const char* s, float r = 0.55f, float g = 0.55f, float b = 0.55f) {
+  for (; *s; s++, x += 8) {
+    uint16_t v = glyph(*s);
+    for (int row = 0; row < 5; row++)
+      for (int col = 0; col < 3; col++)
+        if (v & (1 << (14 - row * 3 - col))) img.rect(x + col * 2, y + row * 2, x + col * 2 + 2, y + row * 2 + 2, r, g, b);
+  }
+  return x;
+}
+
+static void bar(Image& img, int x, int y, const char* label, float v, RGBf c) {
+  x = text(img, x, y, label) + 4;
+  img.rect(x, y + 2, x + 60, y + 8, 0.02f, 0.02f, 0.02f);
+  img.rect(x, y + 2, x + (int)(60 * std::min(1.f, std::max(0.f, v))), y + 8, c.r, c.g, c.b);
+}
+
+static const char* kPcNames[12] = {"C", "C#", "D", "EB", "E", "F", "F#", "G", "AB", "A", "BB", "B"};
+
+static std::string keyName() {
+  const Listener& L = engine.listener;
+  if (L.key < 0) return "KEY ?";
+  return std::string(kPcNames[L.key]) + (L.minor ? " MINOR" : " MAJOR");
+}
+
+static std::string sceneLabel() {
+  if (engine.show.level > 0.5f)
+    return std::string("SHOW: ") + Show::actName(engine.show.act()) + " / " + Show::paletteName(engine.show.palette());
+  if (engine.standby.level > 0.5f) return std::string("DREAM: ") + Standby::movementName(engine.standby.movement);
+  int solo = engine.director.soloInst();
+  if (solo >= 0) return std::string("SOLO ") + engine.instrumentName(solo);
+  std::string s = engine.sceneName(engine.director.current());
+  return s + (engine.director.locked() >= 0 ? " (LOCKED)" : "");
+}
+
+static void drawHud(Image& img, double t) {
+  const Listener& L = engine.listener;
+  char buf[64];
+  int x = text(img, 8, 6, sceneLabel().c_str(), 0.8f, 0.8f, 0.8f) + 16;
+  RGBf fam = engine.palette.shade(0.f, 0.f);
+  img.rect(x, 6, x + 10, 16, fam.r, fam.g, fam.b);
+  x = text(img, x + 16, 6, keyName().c_str()) + 16;
+  snprintf(buf, sizeof buf, "%d:%04.1f", (int)(t / 60), fmod(t, 60.0));
+  text(img, img.w - 8 - 8 * (int)strlen(buf), 6, buf);
+  bar(img, 8, 18, "ENERGY", L.energy, RGBf{0.8f, 0.5f, 0.1f});
+  bar(img, 150, 18, "TENSION", L.tension, RGBf{0.7f, 0.1f, 0.3f});
+  bar(img, 300, 18, "EXPOSURE", engine.exposure, RGBf{0.3f, 0.3f, 0.3f});
+  snprintf(buf, sizeof buf, "%.1f NOTES/S", L.density);
+  text(img, 460, 18, buf);
+}
+
+static void drawFrame(Image& img, double t) {
+  drawWall(img);
+  drawKeyboard(img);
+  if (hud) drawHud(img, t);
+}
+
 // ------------------------------------------------------------------ scripts
 
 static std::vector<MidiEvent> events;
 static double scriptLen = 6;
 static bool scriptDemo = false;
+static bool scriptIdle = false;  // start in standby
 
 static void note(double t, int n, int vel, double dur) {
   events.push_back({t, 0x90, n, vel});
@@ -187,6 +282,7 @@ static void pedal(double t, bool down) { events.push_back({t, 0xB0, 64, down ? 1
 static bool loadScript(const std::string& s) {
   events.clear();
   scriptDemo = false;
+  scriptIdle = false;
   if (s == "single") {  // the extremes and the middle, then soft vs hard
     note(0.2, 21, 100, 0.8);
     note(1.6, 60, 100, 0.8);
@@ -212,9 +308,29 @@ static bool loadScript(const std::string& s) {
     for (int k = 0; k < 48; k++) note(0.2 + k * 0.125, arp[k % 8] + (k / 16) * 2, 60 + (k % 8) * 6, 0.12);
     pedal(6.6, false);
     scriptLen = 9;
+  } else if (s == "hold") {  // held keys: one per register, then a held chord
+    note(0.2, 76, 100, 3.0);
+    note(4.0, 40, 100, 3.0);
+    pedal(7.5, true);
+    for (int n : {57, 60, 64, 69}) note(7.6, n, 90, 3.5);
+    pedal(11.5, false);
+    scriptLen = 14;
+  } else if (s == "standby") {  // nobody plays for five minutes, then one key
+    note(300.0, 60, 70, 0.5);
+    scriptLen = 304;
+    scriptIdle = true;
+  } else if (s == "idle") {  // nobody plays at all
+    scriptLen = 600;
+    scriptIdle = true;
+  } else if (s == "visit") {  // nobody plays, then someone tries a few notes and walks off again
+    const int tune[] = {60, 64, 67, 72, 67, 64, 60};
+    for (int k = 0; k < 7; k++) note(10.0 + k * 0.45, tune[k], 60 + 6 * k, 0.4);
+    for (int n : {48, 55, 64}) note(13.4, n, 80, 1.6);
+    scriptLen = 60;
+    scriptIdle = true;
   } else if (s == "demo") {
     scriptDemo = true;
-    scriptLen = 30;
+    scriptLen = 180;
   } else {
     std::string err;
     if (!readSmf(s, events, err)) {
@@ -232,6 +348,7 @@ static void dispatch(const MidiEvent& e) {
   if (e.type == 0x90) engine.noteOn(e.a, e.b);
   if (e.type == 0x80) engine.noteOff(e.a);
   if (e.type == 0xB0 && e.a == 64) engine.sustain(e.b >= 64);
+  // (soft/sostenuto pedal in recordings is the pianist's, not a scene switch)
   if (e.type == 0xC0) engine.programChange(e.a);
 }
 
@@ -273,43 +390,155 @@ static bool writeSmf(const std::string& path, std::vector<MidiEvent> ev) {
 
 // ------------------------------------------------------------------ running
 
+static uint32_t hostMicros() {
+  return (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// Visual activity, measured on every engine frame while analyzing: how much
+// the perceived brightness changes (L* units per second, averaged over LEDs)
+// and how many LEDs are visibly lit.
+static bool measureMotion = false;
+static std::vector<float> prevL;
+static double motionSum = 0, litSum = 0;
+static long motionFrames = 0;
+static void motionStep(double dt) {
+  const WallMap& m = engine.map;
+  if (prevL.size() != (size_t)m.n) prevL.assign(m.n, 0.f);
+  double d = 0;
+  int lit = 0;
+  for (int i = 0; i < m.n; i++) {
+    uint8_t r, g, b;
+    engine.pixel(i, r, g, b);
+    float L = std::max(r, std::max(g, b)) / 2.55f;  // the LED library's L* scale
+    d += fabsf(L - prevL[i]);
+    prevL[i] = L;
+    lit += L > 15.f;
+  }
+  motionSum += d / m.n / dt;
+  litSum += (double)lit / m.n;
+  motionFrames++;
+}
+
+static double tourSeconds = 0;  // > 0: the show's acts in order, this long each, each with another palette
+
 struct Runner {
   double t = 0;
   size_t next = 0;
-  double sumMs = 0, maxMs = 0;
+  double sumMs = 0, maxMs = 0, maxAt = 0;
   long steps = 0;
+  uint32_t worst[kTimers] = {0};  // per-part microseconds in the slowest frame
+  uint32_t total[kTimers] = {0};
   static constexpr double kStep = 1.0 / 120.0;  // engine runs at 120 fps
   void advanceTo(double target) {
     while (t + kStep <= target + 1e-9) {
       while (next < events.size() && events[next].t <= t) dispatch(events[next++]);
+      if (tourSeconds > 0) {
+        int k = (int)(t / tourSeconds);
+        if (engine.show.locked() != k % Show::actCount()) {
+          engine.show.lock(engine, k % Show::actCount());
+          engine.show.lockPalette(k * 5 % Show::paletteCount());
+        }
+      }
       gNow = t;
+      uint32_t before[kTimers];
+      memcpy(before, engine.timers, sizeof before);
       auto a = std::chrono::steady_clock::now();
       engine.render((float)kStep);
       double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
       sumMs += ms;
-      maxMs = std::max(maxMs, ms);
+      for (int k = 0; k < kTimers; k++) total[k] += engine.timers[k] - before[k];
+      if (measureMotion) motionStep(kStep);
+      if (ms > maxMs) {
+        maxMs = ms;
+        maxAt = t;
+        for (int k = 0; k < kTimers; k++) worst[k] = engine.timers[k] - before[k];
+      }
       steps++;
       t += kStep;
     }
   }
   void report() const {
-    fprintf(stderr, "engine: %ld frames, avg %.3f ms, max %.3f ms (host)\n", steps, sumMs / std::max(1L, steps), maxMs);
+    fprintf(stderr, "engine: %ld frames, avg %.3f ms, max %.3f ms at %.1f s (host)\n", steps,
+            sumMs / std::max(1L, steps), maxMs, maxAt);
+    fprintf(stderr, "  part          avg us  worst-frame us\n");
+    for (int k = 0; k < kTimers; k++)
+      if (total[k] || worst[k])
+        fprintf(stderr, "  %-13s %6.1f  %6u\n", engine.timerName(k), (double)total[k] / std::max(1L, steps), worst[k]);
   }
 };
 
-static int findMode(const std::string& s) {
-  if (!s.empty() && isdigit((unsigned char)s[0])) return atoi(s.c_str()) - 1;
-  for (int m = 0; m < engine.modeCount(); m++) {
-    std::string n = engine.modeName(m);
-    std::transform(n.begin(), n.end(), n.begin(), ::tolower);
-    if (n.rfind(s, 0) == 0) return m;
-  }
-  return -1;
+static std::string lower(std::string n) {
+  std::transform(n.begin(), n.end(), n.begin(), ::tolower);
+  return n;
 }
 
-static void startRun(int mode) {
-  engine.setMode(mode, false, true);
-  engine.sinceNote = 0.f;  // no idle glow at the start of a script
+static std::string squash(std::string n) {  // lower case, letters and digits only
+  n = lower(n);
+  n.erase(std::remove_if(n.begin(), n.end(), [](char c) { return !isalnum((unsigned char)c); }), n.end());
+  return n;
+}
+
+// party[@palette] | act:<name>[@palette] | tour[:seconds]: the show, one act of it, or all acts in order
+static bool applyShowTarget(std::string t) {
+  if (t.rfind("tour", 0) == 0) {
+    tourSeconds = t.size() > 5 ? atof(t.c_str() + 5) : 14.0;
+    engine.settings.party = 1;
+    return tourSeconds > 0;
+  }
+  size_t at = t.find('@');
+  if (at != std::string::npos) {
+    std::string pal = squash(t.substr(at + 1));
+    int found = -1;
+    for (int p = 0; p < Show::paletteCount(); p++)
+      if (squash(Show::paletteName(p)).rfind(pal, 0) == 0) found = p;
+    if (found < 0) return false;
+    engine.show.lockPalette(found);
+    t = t.substr(0, at);
+  }
+  if (t.rfind("act:", 0) == 0) {
+    std::string n = squash(t.substr(4));
+    int found = -1;
+    for (int a = 0; a < Show::actCount(); a++)
+      if (squash(Show::actName(a)).rfind(n, 0) == 0) found = a;
+    if (found < 0) return false;
+    engine.show.lock(engine, found);
+  } else if (t != "party") {
+    return false;
+  }
+  engine.settings.party = 1;
+  return true;
+}
+
+// auto | <scene> | solo:<instrument> | party | act:<name>; returns false if unknown
+static bool applyTarget(const std::string& t) {
+  if (t.rfind("party", 0) == 0 || t.rfind("act:", 0) == 0 || t.rfind("tour", 0) == 0) return applyShowTarget(t);
+  if (t == "auto") {
+    engine.setScene(0);
+    engine.setSolo(-1);
+    return true;
+  }
+  if (t.rfind("solo:", 0) == 0) {
+    std::string n = t.substr(5);
+    for (int i = 0; i < kInstrumentCount; i++)
+      if (lower(engine.instrumentName(i)).rfind(n, 0) == 0) {
+        engine.setSolo(i);
+        return true;
+      }
+    return false;
+  }
+  for (int s = 0; s < engine.sceneCount(); s++)
+    if (lower(engine.sceneName(s)).rfind(t, 0) == 0) {
+      engine.setScene(s + 1);
+      return true;
+    }
+  return false;
+}
+
+static void startRun() {
+  for (int k = 0; k < 20; k++) engine.render(0.05f);  // let the confirmation flash pass
+  engine.sinceNote = scriptIdle ? 1e6f : 0.f;          // standby only when the script asks for it
   if (scriptDemo) engine.demo.start(7);
 }
 
@@ -325,18 +554,18 @@ static void hueRgb(float h, float& r, float& g, float& b) {
 static int cmdMap(const std::string& out) {
   const WallMap& m = engine.map;
   Image img(imgW(), imgH());
-  // cells
-  for (int y = 0; y < m.rasterH; y++)
-    for (int x = 0; x < m.rasterW; x++) {
-      int L = m.rasterLabels[y * m.rasterW + x];
-      if (!L) continue;
+  // cells, tinted (outside regions darkest)
+  const float res = 1.f;
+  for (float v = res / 2; v < m.vMax; v += res)
+    for (float u = res / 2; u < m.uMax; u += res) {
+      int c = m.cellAt(u, v);
+      if (c < 0) continue;
       float r, g, b;
-      hueRgb((L * 0.618034f), r, g, b);
-      float k = m.cells[L - 1].border ? 0.02f : 0.06f;
-      float u = (x + 0.5f) * m.rasterRes, v = (y + 0.5f) * m.rasterRes;
-      for (int dy = 0; dy < (int)(m.rasterRes * S); dy++)
-        for (int dx = 0; dx < (int)(m.rasterRes * S); dx++)
-          img.set((int)(wallX(u - m.rasterRes / 2) + dx), (int)(wallY(v + m.rasterRes / 2) + dy), r * k, g * k, b * k);
+      hueRgb((c + 1) * 0.618034f, r, g, b);
+      float k = m.cells[c].outside ? 0.01f : (m.cells[c].border ? 0.03f : 0.06f);
+      for (int dy = 0; dy < (int)(res * S); dy++)
+        for (int dx = 0; dx < (int)(res * S); dx++)
+          img.set((int)(wallX(u - res / 2) + dx), (int)(wallY(v + res / 2) + dy), r * k, g * k, b * k);
     }
   // links: strip links grey, junction joins yellow
   int joins = 0, links = 0;
@@ -345,7 +574,7 @@ static int cmdMap(const std::string& out) {
       int b = m.nbr[a][k];
       if (b < a) continue;
       links++;
-      bool chain = abs((int)m.strip[a] - (int)m.strip[b]) == 1;
+      bool chain = m.deg[a] < 3 || m.deg[b] < 3;
       if (!chain) joins++;
       float c = chain ? 0.05f : 1.f;
       img.line(wallX(m.u[a]), wallY(m.v[a]), wallX(m.u[b]), wallY(m.v[b]), c, chain ? c : 0.8f, chain ? c : 0.f);
@@ -370,8 +599,11 @@ static int cmdMap(const std::string& out) {
 
   int degs[6] = {0};
   for (int i = 0; i < m.n; i++) degs[std::min<int>(m.deg[i], 5)]++;
-  int border = 0;
-  for (int c = 0; c < m.cellCount; c++) border += m.cells[c].border;
+  int border = 0, outside = 0;
+  for (int c = 0; c < m.cellCount; c++) {
+    border += m.cells[c].border;
+    outside += m.cells[c].outside;
+  }
   float minLen = 1e9f, maxLen = 0, sumLen = 0;
   for (int e = 0; e < m.edgeCount; e++) {
     minLen = std::min(minLen, m.edges[e].len);
@@ -381,8 +613,209 @@ static int cmdMap(const std::string& out) {
   printf("leds %d  size %.0f x %.0f  links %d (junction joins %d)\n", m.n, m.uMax, m.vMax, links, joins);
   printf("degree: 0:%d 1:%d 2:%d 3:%d 4+:%d\n", degs[0], degs[1], degs[2], degs[3], degs[4] + degs[5]);
   printf("edges %d  len min %.1f avg %.1f max %.1f\n", m.edgeCount, minLen, sumLen / std::max(1, m.edgeCount), maxLen);
-  printf("cells %d (border %d)  raster %dx%d @%.1f\n", m.cellCount, border, m.rasterW, m.rasterH, m.rasterRes);
+  printf("cells %d (border %d, outside %d)\n", m.cellCount, border, outside);
   return writePng(img, out) ? 0 : 1;
+}
+
+// ------------------------------------------------------------------ analysis
+
+struct Sample {
+  double t;
+  float energy, density, tension, exposure, light, spread, motion, lit;
+  int scene, tier, key;
+};
+
+// Average light (max channel, linear, after exposure) and the spread of
+// hues over the lit LEDs (circular standard deviation, degrees).
+static void measure(float& light, float& spread) {
+  const WallMap& m = engine.map;
+  double sum = 0, sx = 0, sy = 0, sw = 0;
+  for (int i = 0; i < m.n; i++) {
+    uint8_t r8, g8, b8;
+    engine.pixel(i, r8, g8, b8);
+    float r = byteToLinear(r8), g = byteToLinear(g8), b = byteToLinear(b8);
+    float mx = std::max(r, std::max(g, b)), mn = std::min(r, std::min(g, b));
+    sum += mx;
+    if (mx < 0.02f || mx - mn < 0.15f * mx) continue;  // dark or nearly white: no hue
+    float h;
+    float d = mx - mn;
+    if (mx == r)
+      h = fmodf((g - b) / d, 6.f);
+    else if (mx == g)
+      h = (b - r) / d + 2.f;
+    else
+      h = (r - g) / d + 4.f;
+    h *= 3.14159265f / 3.f;
+    sx += mx * cos(h);
+    sy += mx * sin(h);
+    sw += mx;
+  }
+  light = (float)(sum / m.n);
+  double R = sw > 0 ? sqrt(sx * sx + sy * sy) / sw : 1.0;
+  spread = (float)(sqrt(-2.0 * log(std::max(R, 1e-6))) * 180.0 / 3.14159265);
+}
+
+static int cmdAnalyze(double every) {
+  Runner run;
+  std::vector<Sample> samples;
+  uint32_t lastChanges = engine.sceneChanges;
+  int lastScene = engine.director.current();
+  printf("    time  notes/s energy tier  scene         key       tension expo  light  hue-spread  loud  vel-range  motion lit%%\n");
+  measureMotion = true;
+  for (double t = every; t <= scriptLen; t += every) {
+    motionSum = litSum = 0;
+    motionFrames = 0;
+    run.advanceTo(t);
+    Sample s;
+    s.t = t;
+    s.energy = engine.listener.energy;
+    s.density = engine.listener.density;
+    s.tension = engine.listener.tension;
+    s.exposure = engine.exposure;
+    s.scene = engine.director.current();
+    s.tier = engine.director.tier();
+    s.key = engine.listener.key;
+    measure(s.light, s.spread);
+    s.motion = motionFrames ? (float)(motionSum / motionFrames) : 0.f;
+    s.lit = motionFrames ? (float)(100.0 * litSum / motionFrames) : 0.f;
+    samples.push_back(s);
+    static const char* tiers[] = {"calm", "med ", "int "};
+    printf("%4d:%04.1f  %5.1f   %5.2f  %s  %-12s  %-9s  %5.2f  %4.2f  %5.3f  %5.1f       %4.2f  %3.0f-%3.0f   %5.1f  %4.1f\n",
+           (int)(t / 60), fmod(t, 60.0), s.density, s.energy, tiers[s.tier], sceneLabel().substr(0, 12).c_str(),
+           keyName().c_str(), s.tension, s.exposure, s.light, s.spread, engine.listener.loudness,
+           engine.listener.vLo, engine.listener.vHi, s.motion, s.lit);
+    if (engine.sceneChanges != lastChanges || s.scene != lastScene) {
+      printf("          >> scene %s (%s)\n", engine.sceneName(s.scene), engine.director.lastReason());
+      lastChanges = engine.sceneChanges;
+      lastScene = s.scene;
+    }
+  }
+  // Summary: does the light follow the music, and does colour stay coherent?
+  double n = (double)samples.size(), me = 0, ml = 0;
+  for (auto& s : samples) {
+    me += s.energy;
+    ml += s.light;
+  }
+  me /= n;
+  ml /= n;
+  double cov = 0, ve = 0, vl = 0, spread = 0, ns = 0, tierT[3] = {0, 0, 0}, tierL[3] = {0, 0, 0};
+  for (auto& s : samples) {
+    cov += (s.energy - me) * (s.light - ml);
+    ve += (s.energy - me) * (s.energy - me);
+    vl += (s.light - ml) * (s.light - ml);
+    if (s.light > 0.005f) {
+      spread += s.spread;
+      ns++;
+    }
+    tierT[s.tier] += every;
+    tierL[s.tier] += s.light;
+  }
+  printf("\nscene changes: %u   energy/light correlation: %.2f   mean hue spread: %.1f deg\n",
+         engine.sceneChanges, cov / sqrt(std::max(ve * vl, 1e-12)), ns ? spread / ns : 0.0);
+  double tierM[3] = {0, 0, 0}, tierLit[3] = {0, 0, 0};
+  for (auto& s : samples) {
+    tierM[s.tier] += s.motion;
+    tierLit[s.tier] += s.lit;
+  }
+  const char* tn[] = {"calm", "medium", "intense"};
+  for (int k = 0; k < 3; k++)
+    if (tierT[k] > 0) {
+      double n = tierT[k] / every;
+      printf("  %-8s %5.0f s   mean light %.3f   motion %5.1f   lit %4.1f%%\n", tn[k], tierT[k], tierL[k] / n,
+             tierM[k] / n, tierLit[k] / n);
+    }
+  run.report();
+  return 0;
+}
+
+// ------------------------------------------------------------------ soak
+
+// Runs the show for hours of wall time and reports, per act: how long it
+// played, how bright and how lively it was, and anything that went wrong
+// (a dark wall, a frozen picture, numbers that are not numbers).
+static int cmdSoak(double hours, double fps) {
+  struct Stat {
+    double secs = 0, light = 0, lit = 0, motion = 0, expo = 0, spread = 0, minLight = 1e9, maxLight = 0, us = 0, maxUs = 0;
+    long dark = 0, still = 0, limited = 0, frames = 0, plays = 0;
+  };
+  std::vector<Stat> stat(Show::actCount());
+  std::vector<double> palSecs(Show::paletteCount(), 0.0);
+  const WallMap& m = engine.map;
+  std::vector<float> prev(m.n, 0.f);
+  loadScript("idle");
+  startRun();
+  const double dt = 1.0 / fps;
+  long total = (long)(hours * 3600.0 * fps), bad = 0, handovers = 0;
+  int lastAct = -1;
+  uint32_t rs = 12345;
+  for (long f = 0; f < total; f++) {
+    // a frame time that wobbles like the real thing
+    rs = rs * 1664525u + 1013904223u;
+    float step = (float)(dt * (0.7 + 0.6 * ((rs >> 8) & 0xFFFF) / 65535.0));
+    uint32_t before = engine.timers[kTimeShow];
+    engine.render(step);
+    double us = engine.timers[kTimeShow] - before;
+    int a = engine.show.act();
+    if (a < 0) continue;
+    Stat& st = stat[a];
+    if (a != lastAct) {
+      st.plays++;
+      handovers++;
+      lastAct = a;
+    }
+    double sum = 0, change = 0;
+    int lit = 0;
+    bool nan = false;
+    for (int i = 0; i < m.n; i++) {
+      const RGBf& c = engine.frame.px[i];
+      if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) || c.r < -1e-4f || c.g < -1e-4f || c.b < -1e-4f) nan = true;
+      uint8_t r, g, b;
+      engine.pixel(i, r, g, b);
+      float L = std::max(r, std::max(g, b)) / 2.55f;
+      change += fabsf(L - prev[i]);
+      prev[i] = L;
+      lit += L > 15.f;
+      sum += std::max(c.r, std::max(c.g, c.b));
+    }
+    if (nan && bad++ < 5) fprintf(stderr, "bad numbers at %.1f s in %s\n", f * dt, Show::actName(a));
+    double light = sum / m.n, motion = change / m.n / step;
+    st.secs += step;
+    st.frames++;
+    st.light += light;
+    st.lit += (double)lit / m.n;
+    st.motion += motion;
+    st.expo += engine.exposure;
+    st.minLight = std::min(st.minLight, light);
+    st.maxLight = std::max(st.maxLight, light);
+    st.us += us;
+    st.maxUs = std::max(st.maxUs, us);
+    st.dark += light < 0.01;
+    st.still += motion < 1.0;
+    st.limited += engine.exposure < 0.9f;
+    palSecs[engine.show.palette()] += step;
+    if (f % (long)(fps * 20) == 0) {  // hue spread, now and then
+      float l, sp;
+      measure(l, sp);
+      st.spread += sp;
+    }
+  }
+  printf("%.1f hours at ~%.0f fps: %ld act changes, %ld frames with bad numbers\n\n", hours, fps, handovers, bad);
+  printf("act        plays   min   light  (min   max)   lit%%  motion  hue-spread  expo  limited%%  dark%%  still%%   us/frame (max)\n");
+  for (int a = 0; a < Show::actCount(); a++) {
+    const Stat& st = stat[a];
+    if (!st.frames) {
+      printf("%-10s never played\n", Show::actName(a));
+      continue;
+    }
+    double n = (double)st.frames, spreadN = std::max(1.0, st.secs / 20.0);
+    printf("%-10s %4ld  %5.1f   %5.3f  (%5.3f %5.3f)  %4.0f  %6.1f    %5.0f      %4.2f   %5.1f    %5.1f   %5.1f    %6.0f (%.0f)\n",
+           Show::actName(a), st.plays, st.secs / 60, st.light / n, st.minLight, st.maxLight, 100 * st.lit / n, st.motion / n,
+           st.spread / spreadN, st.expo / n, 100.0 * st.limited / n, 100.0 * st.dark / n, 100.0 * st.still / n, st.us / n, st.maxUs);
+  }
+  printf("\npalettes (minutes):");
+  for (int p = 0; p < Show::paletteCount(); p++) printf("  %s %.0f", Show::paletteName(p), palSecs[p] / 60);
+  printf("\n");
+  return bad ? 1 : 0;
 }
 
 // ------------------------------------------------------------------ main
@@ -390,22 +823,34 @@ static int cmdMap(const std::string& out) {
 int main(int argc, char** argv) {
   if (argc < 3) {
     fprintf(stderr,
-            "usage:\n  sim map <out.png>\n  sim video <mode> <script> <out.mp4> [seconds]\n"
-            "  sim sheet <mode> <script> <out.png> <t1,t2,...>\n  sim bench <mode> <script>\n");
+            "usage:\n  sim map <out.png>\n  sim video <target> <script> <out.mp4> [seconds] [clean]\n"
+            "  sim sheet <target> <script> <out.png> <t1,t2,...>\n  sim storyboard <target> <script> <out.png> [frames]\n"
+            "  sim analyze <target> <script> [every]\n  sim bench <target> <script>\n  sim export <script> <out.mid> [seconds]\n"
+            "  sim soak <target> <hours> [fps]\n"
+            "targets: auto | solo:<instrument> | party[@palette] | act:<name>[@palette] | tour[:seconds] | scene:");
+    for (int k = 0; k < Director::sceneCount(); k++) fprintf(stderr, " %s", Director::scene(k).name);
+    fprintf(stderr, "\nacts:");
+    for (int k = 0; k < Show::actCount(); k++) fprintf(stderr, " %s", Show::actName(k));
+    fprintf(stderr, "\npalettes:");
+    for (int k = 0; k < Show::paletteCount(); k++) fprintf(stderr, " %s", Show::paletteName(k));
+    fprintf(stderr, "\nscripts: single | chord | run | pedal | hold | standby | idle | visit | demo | file.mid\n");
     return 1;
   }
   Settings s;
   s.setDefaults();
-  engine.begin(leds, sizeof(leds) / sizeof(LED), kLedsPerStrip, s);
+  s.party = 0;  // the show only for the party and act: targets
+  if (const char* seed = getenv("WV_SEED")) engine.rng.s = (uint32_t)strtoul(seed, nullptr, 0) | 1;
+  engine.begin(wallData, s);
+  engine.clock = hostMicros;
   std::string cmd = argv[1];
   if (cmd == "map") return cmdMap(argv[2]);
   if (argc < 4) return 1;
   if (cmd == "export") {  // sim export <script> <out.mid> [seconds]
     if (!loadScript(argv[2])) return 1;
     if (scriptDemo) {  // record what the demo pianist plays
-      double len = argc >= 5 ? atof(argv[4]) : 120.0;
+      double len = argc >= 5 ? atof(argv[4]) : scriptLen;
       engine.demo.setTap(recordTap, nullptr);
-      startRun(0);
+      startRun();
       Runner run;
       run.advanceTo(len);
       engine.demo.stop(engine);
@@ -416,16 +861,13 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  bool cycle = std::string(argv[2]) == "all";  // showreel: next mode every 12 s
-  int mode = cycle ? 0 : findMode(argv[2]);
-  if (mode < 0 || mode >= engine.modeCount()) {
-    fprintf(stderr, "unknown mode %s; modes:", argv[2]);
-    for (int k = 0; k < engine.modeCount(); k++) fprintf(stderr, " %d=%s", k + 1, engine.modeName(k));
-    fprintf(stderr, "\n");
+  if (!applyTarget(lower(argv[2]))) {
+    fprintf(stderr, "unknown target %s\n", argv[2]);
     return 1;
   }
+  if (cmd == "soak") return cmdSoak(atof(argv[3]), argc >= 5 ? atof(argv[4]) : 120.0);
   if (!loadScript(argv[3])) return 1;
-  startRun(mode);
+  startRun();
   Runner run;
 
   if (cmd == "bench") {
@@ -433,8 +875,10 @@ int main(int argc, char** argv) {
     run.report();
     return 0;
   }
+  if (cmd == "analyze") return cmdAnalyze(argc >= 5 ? atof(argv[4]) : 1.0);
   if (cmd == "video" && argc >= 5) {
-    double len = argc >= 6 ? atof(argv[5]) : scriptLen;
+    double len = argc >= 6 && isdigit((unsigned char)argv[5][0]) ? atof(argv[5]) : scriptLen;
+    for (int k = 5; k < argc; k++) hud = hud && std::string(argv[k]) != "clean";
     const int fps = 60;
     Image img(imgW(), imgH());
     char c[1024];
@@ -444,14 +888,9 @@ int main(int argc, char** argv) {
              img.w, img.h, fps, argv[4]);
     FILE* p = popen(c, "w");
     if (!p) return 1;
-    if (cycle && argc < 6) len = 12.0 * engine.modeCount();
     for (int f = 0; f < (int)(len * fps); f++) {
-      if (cycle && f > 0 && f % (12 * fps) == 0) engine.setMode((engine.mode() + 1) % engine.modeCount(), false);
       run.advanceTo((double)f / fps);
-      drawWall(img);
-      drawKeyboard(img);
-      if (cycle)  // mode number as dots in the top-right corner
-        for (int q = 0; q <= engine.mode(); q++) img.rect(img.w - 14 - q * 10, 6, img.w - 8 - q * 10, 12, 0.5f, 0.5f, 0.5f);
+      drawFrame(img, (double)f / fps);
       auto b = img.srgb();
       fwrite(b.data(), 1, b.size(), p);
     }
@@ -459,9 +898,14 @@ int main(int argc, char** argv) {
     run.report();
     return 0;
   }
-  if (cmd == "sheet" && argc >= 6) {
+  if ((cmd == "sheet" && argc >= 6) || cmd == "storyboard") {
     std::vector<double> times;
-    for (char* tok = strtok(argv[5], ","); tok; tok = strtok(nullptr, ",")) times.push_back(atof(tok));
+    if (cmd == "sheet") {
+      for (char* tok = strtok(argv[5], ","); tok; tok = strtok(nullptr, ",")) times.push_back(atof(tok));
+    } else {
+      int n = argc >= 6 ? atoi(argv[5]) : 12;
+      for (int k = 0; k < n; k++) times.push_back(scriptLen * (k + 0.5) / n);
+    }
     std::sort(times.begin(), times.end());
     int cols = std::min<int>(3, (int)times.size());
     int rows = ((int)times.size() + cols - 1) / cols;
@@ -470,10 +914,7 @@ int main(int argc, char** argv) {
     std::fill(sheet.px.begin(), sheet.px.end(), 0.15f);
     for (size_t k = 0; k < times.size(); k++) {
       run.advanceTo(times[k]);
-      drawWall(frame);
-      drawKeyboard(frame);
-      // time marker: one tick per 0.5 s along the top edge
-      for (int q = 0; q < (int)(times[k] * 2 + 0.5); q++) frame.rect(6 + q * 8, 6, 11 + q * 8, 12, 0.5f, 0.5f, 0.5f);
+      drawFrame(frame, times[k]);
       int ox = (int)(k % cols) * (frame.w + 4), oy = (int)(k / cols) * (frame.h + 4);
       for (int y = 0; y < frame.h; y++)
         for (int x = 0; x < frame.w; x++) {

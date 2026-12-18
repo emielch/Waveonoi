@@ -6,7 +6,8 @@
 //
 // Everything drives the wall. Notes from USB and from the built-in demo
 // pianist are also sent to the piano, so you hear them through its sound.
-// Notes played on the piano are never sent back to it.
+// Notes played on the piano are never sent back to it, but they are passed
+// on to USB so a computer can record them.
 
 MIDI_CREATE_INSTANCE(HardwareSerial, Serial4, midiDin);
 
@@ -54,11 +55,18 @@ void handleMidi(bool fromUsb, uint8_t type, uint8_t ch, uint8_t d1, uint8_t d2) 
 	if (midiMonitor) Serial.printf("%s  %02X ch%-2d %3d %3d\n", fromUsb ? "usb" : "din", type, ch, d1, d2);
 	if (fromUsb) {
 		if (ch != 10) sendToPiano(type, d1, d2);  // channel 10 is drums in General MIDI files
-	} else if (type == 0x90 || type == 0x80) {
-		outChannel = ch;
-		// A piano that echoes its MIDI IN to its MIDI OUT would trigger the
-		// wall twice: ignore notes we sent it a moment ago.
-		if (millis() - sentAt[d1] < 40) return;
+	} else {
+		if (type == 0x90 || type == 0x80) {
+			outChannel = ch;
+			// A piano that echoes its MIDI IN to its MIDI OUT would trigger the
+			// wall twice: ignore notes we sent it a moment ago.
+			if (millis() - sentAt[d1] < 40) return;
+		}
+		// Pass the piano on to the computer, so real playing can be recorded
+		// (arecordmidi) and replayed in the simulator.
+		if (type == 0x90) usbMIDI.sendNoteOn(d1, d2, ch);
+		if (type == 0x80) usbMIDI.sendNoteOff(d1, d2, ch);
+		if (type == 0xB0) usbMIDI.sendControlChange(d1, d2, ch);
 	}
 	switch (type) {
 		case 0x90:
@@ -69,6 +77,7 @@ void handleMidi(bool fromUsb, uint8_t type, uint8_t ch, uint8_t d1, uint8_t d2) 
 			break;
 		case 0xB0:
 			if (d1 == 64) engine.sustain(d2 >= 64);
+			if (d1 == 66 || d1 == 67) engine.control(d1, d2);  // sostenuto / soft pedal: next scene
 			if (d1 == 120 || d1 == 123) engine.allNotesOff();
 			break;
 		case 0xC0:

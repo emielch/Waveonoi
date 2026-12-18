@@ -5,7 +5,8 @@ namespace wv {
 
 class Engine;
 
-// A small generative pianist: chords, bass, melody, runs and pedalling.
+// A small generative pianist playing one long arc (quiet, flowing, building,
+// climax, release, whisper) with chords, arpeggios, melody, runs and pedal.
 // Used by the `demo` console command and by the simulator.
 class Demo {
  public:

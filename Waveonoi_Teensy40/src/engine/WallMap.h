@@ -1,13 +1,14 @@
-// Geometry and topology of the LED wall, derived at boot from the layout.
+// Geometry and topology of the LED wall, built at boot from the exact layout
+// in src/wallLayout.h (generated from the layout tool's mesh).
 //
-// Wall coordinates: u = left -> right, v = bottom -> top (units of the layout,
-// LED pitch ~2.2). The strips form a planar network of Voronoi lines; this
-// class finds that network (which LEDs touch), its junctions, the segments
-// between junctions ("edges") and the faces of the network ("cells").
+// Wall coordinates: u = left -> right, v = bottom -> top, in layout units
+// (1 = 7.5 mm, LED pitch ~2.3). The strips form a planar network of Voronoi
+// lines: LEDs linked along each straight segment and across the junctions
+// where segments meet. "Edges" are the lines between junctions (segments
+// joined across bends), "cells" are the faces of the network.
 #pragma once
 #include "Config.h"
-
-struct LED;
+#include "WallTypes.h"
 
 namespace wv {
 
@@ -19,21 +20,30 @@ struct Edge {
 };
 
 struct Cell {
-  float cu, cv;   // centroid
-  uint16_t area;  // raster pixels
-  bool border;    // touches the wall's bounding box
+  float cu, cv;                   // centroid
+  float area;                     // layout units^2
+  uint16_t ringFirst, ringCount;  // outline: cellRing[ringFirst .. +ringCount)
+  bool border;                    // touches the panel edge
+  bool outside;                   // a large open region outside the network (not a real cell)
+};
+
+struct Node {
+  float u, v;
+  uint8_t degree;  // segments meeting here: 1 open end, 2 bend, 3 junction
 };
 
 class WallMap {
  public:
-  // scratch is only used during build (cell raster etc.).
-  void build(const LED* leds, int count, int ledsPerStrip, bool flipU, bool flipV, void* scratch,
-             int scratchBytes);
+  // scratch is only used during build (cell construction).
+  void build(const WallData& wall, bool flipU, bool flipV, void* scratch, int scratchBytes);
 
   int n = 0;
   float u[kMaxLeds], v[kMaxLeds];
-  uint16_t strip[kMaxLeds];  // index for the LED driver: channel * ledsPerStrip + ledID
-  float uMax = 0, vMax = 0;  // u in [0,uMax], v in [0,vMax]
+  uint16_t strip[kMaxLeds];  // index for the LED driver: channel * ledsPerStrip + index
+  float uMax = 0, vMax = 0;  // panel size: u in [0,uMax], v in [0,vMax]
+
+  int nodeCount = 0;
+  Node nodes[kMaxNodes];
 
   // Network
   uint8_t deg[kMaxLeds];
@@ -48,20 +58,25 @@ class WallMap {
   float edgePos[kMaxLeds];   // 0..1 along the edge from a to b
   uint16_t edgeLeds[kMaxLeds];
 
-  // Cells
+  // Cells: the faces of the network, closed along the panel edge where the
+  // network is cut off.
+  static constexpr int kMaxRing = 1024;
   int cellCount = 0;
   Cell cells[kMaxCells];
-  uint8_t cellOf[kMaxLeds][3];            // cells bordering each LED, 0xFF = none
+  uint16_t cellRing[kMaxRing];            // outline corners: node ids, nodeCount+k = panel corner k
+  uint8_t cellOf[kMaxLeds][2];            // the cells either side of each LED's segment, 0xFF = none
   uint8_t cellHop[kMaxCells][kMaxCells];  // hop distance between cells, 0xFF = unreachable
 
-  // Cell raster for debug images (simulator only): it lives in the scratch
-  // memory, which the engine reuses after build.
-  int rasterW = 0, rasterH = 0;
-  float rasterRes = 2.f;
-  const uint8_t* rasterLabels = nullptr;  // 0 = line/ignored, 1+cell index otherwise
-
   int nearest(float pu, float pv) const;
+  // Cell containing a point, -1 if none.
+  int cellAt(float pu, float pv) const;
+  // Position of an outline corner (see cellRing).
+  void ringPoint(int k, float& pu, float& pv) const;
   float linkLen(int a, int b) const;
+  // Directly linked. Junctions have no LED of their own: the end LEDs of the
+  // segments meeting there are all linked to each other (a triangle at a
+  // 3-way junction).
+  bool linked(int a, int b) const;
   // Dijkstra over the network. dist holds seeds (finite) and >= 1e8 elsewhere.
   void relax(float* dist) const;
   // Distance along the strips from a point; starts at the LEDs closest to it.
@@ -100,13 +115,12 @@ class WallMap {
     int c = (int)(x * ginv);
     return c < 0 ? 0 : (c >= lim ? lim - 1 : c);
   }
-  bool linked(int a, int b) const;
   bool link(int a, int b);
   void buildGrid();
-  void buildGraph(const LED* leds, int ledsPerStrip, uint8_t* scratch, int scratchBytes);
+  void buildGraph(const WallData& wall);
   void buildJunctionGlow();
   void buildEdges();
-  void buildCells(uint8_t* scratch, int scratchBytes);
+  void buildCells(const WallData& wall, uint8_t* scratch, int scratchBytes);
 };
 
 }  // namespace wv

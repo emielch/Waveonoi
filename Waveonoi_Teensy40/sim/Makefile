@@ -2,9 +2,9 @@
 #   make -C sim            build ./sim/sim (simulator) and ./sim/synth (piano sound)
 CXX ?= g++
 CXXFLAGS ?= -O2 -g -std=c++17 -Wall -Wextra -Wno-unused-parameter
-ENGINE := $(wildcard ../src/engine/*.cpp ../src/engine/modes/*.cpp)
+ENGINE := $(wildcard ../src/engine/*.cpp ../src/engine/instruments/*.cpp ../src/engine/acts/*.cpp)
 SRC := sim.cpp Smf.cpp $(ENGINE)
-HDR := $(wildcard ../src/engine/*.h ../src/engine/modes/*.h ../src/*.h *.h)
+HDR := $(wildcard ../src/engine/*.h ../src/engine/instruments/*.h ../src/engine/acts/*.h ../src/*.h *.h)
 
 all: sim synth
 

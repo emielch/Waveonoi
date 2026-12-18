@@ -5,12 +5,34 @@
 
 namespace wv {
 
+// Can a walker that came from prev step on from cur to nb? Not back, and not
+// to an LED that prev links to directly: at a junction (a triangle of end
+// LEDs) that would be a detour through the first LED of another branch.
+inline bool canStep(const WallMap& m, int prev, int nb) {
+  return nb != prev && (prev == kNone || !m.linked(prev, nb));
+}
+
+// The only way on from at when coming from prev, or kNone at a dead end or
+// a choice between branches.
+inline int onlyStep(const WallMap& m, int prev, int at) {
+  int next = kNone;
+  for (int q = 0; q < m.deg[at]; q++) {
+    int nb = m.nbr[at][q];
+    if (!canStep(m, prev, nb)) continue;
+    if (next != kNone) return kNone;
+    next = nb;
+  }
+  return next;
+}
+
 // Rough direction of the branch that starts with the link cur -> nb: looks a
-// few LEDs ahead so junction choices see where a branch actually goes.
+// few LEDs ahead (across the junction triangle too) so junction choices see
+// where a branch actually goes.
 inline float branchRise(const WallMap& m, int cur, int nb) {
   int prev = cur, at = nb;
-  for (int s = 0; s < 5 && m.deg[at] == 2; s++) {
-    int next = m.nbr[at][0] == prev ? m.nbr[at][1] : m.nbr[at][0];
+  for (int s = 0; s < 5; s++) {
+    int next = onlyStep(m, prev, at);
+    if (next == kNone) break;
     prev = at;
     at = next;
   }
@@ -19,7 +41,7 @@ inline float branchRise(const WallMap& m, int cur, int nb) {
   return d > 0.01f ? dv / d : 0.f;  // -1 down .. +1 up
 }
 
-// Random next LED from cur, not back to prev. upBias > 0 favours rising
+// Random next LED from cur, not back to prev (see canStep). upBias > 0 favours rising
 // branches, < 0 falling ones. skip(i) can veto candidates. Returns kNone at
 // a dead end.
 template <class Skip>
@@ -30,7 +52,7 @@ inline int randomStep(const WallMap& m, Rng& rng, int prev, int cur, float upBia
   float sum = 0.f;
   for (int q = 0; q < m.deg[cur]; q++) {
     int nb = m.nbr[cur][q];
-    if (nb == prev || skip(nb)) continue;
+    if (!canStep(m, prev, nb) || skip(nb)) continue;
     float wt = upBias != 0.f && m.deg[cur] > 2 ? fexp(upBias * branchRise(m, cur, nb)) : 1.f;
     c[k] = nb;
     w[k++] = wt;

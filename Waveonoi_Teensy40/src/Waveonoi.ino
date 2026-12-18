@@ -1,9 +1,11 @@
 // Waveonoi: piano-reactive LED wall.
 //
 // MIDI from the piano (DIN on Serial4 / pin 16, or USB MIDI) drives the
-// animation engine in src/engine. Other files in this sketch:
-//   Midi.ino     MIDI input
-//   Console.ino  USB serial commands (calibration, modes, demo, ...)
+// animation engine in src/engine. In party mode (the default) the wall plays
+// a show by itself whenever nobody plays, from the moment it is switched on.
+// Other files in this sketch:
+//   Midi.ino     MIDI in from the piano (and out to it), USB MIDI
+//   Console.ino  USB serial commands (calibration, scenes, party mode, stat, ...)
 //   Serial.ino   link to the ESP32 web server on Serial1
 //   Time.ino     clock and on/off timer helpers
 
@@ -12,9 +14,9 @@
 #include <OctoWS2811_Dither.h>
 
 #include "engine/Engine.h"
-#include "ledLayout.h"
+#include "wallLayout.h"
 
-const int ledsPerStrip = 227;
+const int ledsPerStrip = 227;  // = wallData.ledsPerStrip
 
 DMAMEM int displayMemory[ledsPerStrip * 6];
 int drawingMemory[ledsPerStrip * 6];
@@ -23,7 +25,6 @@ const int config = WS2811_GRB | WS2811_800kHz;
 
 OctoWS2811_Dither strip(ledsPerStrip, displayMemory, drawingMemory, config);
 
-const int ledAm = sizeof(leds) / sizeof(LED);
 wv::Engine engine;
 
 bool masterSwitch = true;
@@ -42,17 +43,22 @@ bool activeSensing = false;  // the piano's DIN MIDI is connected
 elapsedMillis sinceSensing;
 float dt = 0;
 uint32_t renderMicros = 0;
+uint32_t frameCount = 0;
 
 void setup() {
 	Serial1.begin(115200);
 	strip.begin();
 	loadSettings();
+	seedFromBootCount();
 	wv::Settings s = engine.settings;
-	engine.begin(leds, ledAm, ledsPerStrip, s);
+	engine.begin(wallData, s);
+	engine.clock = engineClock;
 	midiBegin();
 	delay(300);
-	Serial.printf("Waveonoi: %d LEDs, %d cells, %d segments, mode %d (%s). Type 'help'.\n", engine.map.n,
-	              engine.map.cellCount, engine.map.edgeCount, engine.mode() + 1, engine.modeName(engine.mode()));
+	int junctions = 0;
+	for (int k = 0; k < engine.map.nodeCount; k++) junctions += engine.map.nodes[k].degree >= 3;
+	Serial.printf("Waveonoi: %d LEDs, %d junctions, %d cells, %d scenes (%s). Type 'help'.\n", engine.map.n, junctions,
+	              engine.map.cellCount, engine.sceneCount(), s.scene ? engine.sceneName(s.scene - 1) : "automatic");
 }
 
 void loop() {
@@ -77,6 +83,7 @@ void loop() {
 		strip.setPixel(engine.map.strip[i], r, g, b);
 	}
 	renderMicros = micros() - t0;
+	frameCount++;
 	strip.show();
 
 	if (engine.settingsDirty) {
@@ -100,13 +107,31 @@ void turnOff() {
 	Serial.println("turn Off");
 }
 
+uint32_t engineClock() {
+	return micros();
+}
+
 void loadSettings() {
 	wv::Settings s;
 	EEPROM.get(0, s);
-	bool ok = s.magic == wv::Settings::kMagic && isfinite(s.keyA0U) && isfinite(s.keyC8U) && isfinite(s.keyV) &&
+	bool ok = s.upgrade() && isfinite(s.keyA0U) && isfinite(s.keyC8U) && isfinite(s.keyV) &&
 	          isfinite(s.brightness) && isfinite(s.idleSeconds) && s.brightness >= 0 && s.brightness <= 1;
 	if (!ok) s.setDefaults();
+	if (s.scene > wv::Director::sceneCount()) s.scene = 0;
+	s.party = s.party ? 1 : 0;
 	engine.settings = s;
+}
+
+// Every power-up counts, so the show starts with a different act and palette
+// each time (there is nothing random about a microcontroller that just booted).
+void seedFromBootCount() {
+	const int address = 64;  // after the settings
+	uint32_t boots;
+	EEPROM.get(address, boots);
+	boots++;
+	EEPROM.put(address, boots);
+	engine.rng.s = (boots * 2654435761u) ^ 0x2545F491u;
+	if (!engine.rng.s) engine.rng.s = 1;
 }
 
 void saveSettings() {

@@ -10,8 +10,9 @@ Keyboard     Z S X D C V G B H N J M , L . ; /   lower octave (Z = C)
              Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P [ = ]   upper octave (Q = C)
 Space        sustain pedal (hold)
 Left/Right   octave down/up        Up/Down   velocity
-Buttons      pick an animation, demo pianist on the wall, all notes off,
-             play the showreel song or any MIDI file, sound on/off
+Buttons      Auto (the wall follows the music) or always one scene, next
+             scene, demo pianist on the wall, all notes off, play the
+             showreel song or any MIDI file, sound on/off
 """
 import glob
 import os
@@ -30,9 +31,10 @@ NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 # Same colours as the wall: pitch classes around the circle of fifths.
 FIFTHS_COL = ["#ff2a1a", "#ff6e00", "#ffc200", "#b4ff1a", "#1aff75", "#00eded",
               "#2ba0ff", "#4d3dff", "#a81aff", "#ee00ff", "#ff1ab4", "#ff0a6b"]
-MODES = ["Ripples", "Veins", "Rising notes", "Sparks", "Lightning", "Fireflies",
-         "Coral", "Honeycomb", "Interference", "Resonance"]
-MODE_KEYS = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76]  # C4, D4, ... (hold A0 + B0)
+# Scenes on the wall: C4 = automatic, D4 = always the first scene, ... (hold A0 + B0)
+SCENES = ["Auto", "Lanterns", "Dew", "Garden", "Veins", "Strings", "Ascent",
+          "Storm", "Surge", "Fountain"]
+SCENE_KEYS = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76]
 
 LOWER = ["z", "s", "x", "d", "c", "v", "g", "b", "h", "n", "j", "m",
          "comma", "l", "period", "semicolon", "slash"]
@@ -186,7 +188,7 @@ class Piano:
         self.release_jobs = {}
         self.mouse_note = None
         self.rects = {}
-        self.mode_name = None
+        self.scene_name = "Auto"
         self.song = None
         self.song_job = None
         self.song_held = {}
@@ -197,9 +199,11 @@ class Piano:
         root.configure(bg="#111")
         bar = tk.Frame(root, bg="#111")
         bar.pack(fill="x", padx=8, pady=(6, 2))
-        for i, name in enumerate(MODES):
-            self.button(bar, "%d %s" % (i + 1, name), lambda i=i: self.pick_mode(i))
-        self.button(bar, "Demo on wall", lambda: self.gesture(108), "#223", (12, 2))
+        for i, name in enumerate(SCENES):
+            self.button(bar, name if i == 0 else "%d %s" % (i, name), lambda i=i: self.pick_scene(i),
+                        "#232" if i == 0 else "#222")
+        self.button(bar, "Next scene", self.next_scene, "#223", (12, 2))
+        self.button(bar, "Demo on wall", lambda: self.gesture(108), "#223")
         self.button(bar, "All off", self.panic, "#322")
 
         bar2 = tk.Frame(root, bg="#111")
@@ -307,10 +311,15 @@ class Piano:
                 self.send(0x80, n, 0, sound=False)
         self.root.after(80, release)
 
-    def pick_mode(self, i):
-        self.gesture(MODE_KEYS[i])
-        self.mode_name = MODES[i]
+    def pick_scene(self, i):
+        self.gesture(SCENE_KEYS[i])
+        self.scene_name = SCENES[i]
         self.update_status()
+
+    def next_scene(self):
+        """Like pressing the soft pedal: the wall moves on to another scene."""
+        self.send(0xB0, 67, 127, sound=False)
+        self.root.after(80, lambda: self.send(0xB0, 67, 0, sound=False))
 
     def toggle_sound(self):
         if self.sound:
@@ -427,7 +436,7 @@ class Piano:
                 x0, y0, x1, y1, b = self.rects[n]
                 c.create_text((x0 + x1) / 2, y1 - (8 if b else 28), text=LABEL.get(ks, ks).upper(),
                               fill="#aaa" if b else "#555", font=("TkDefaultFont", 8, "bold"))
-        for n in MODE_KEYS:
+        for n in SCENE_KEYS:
             x0, y0, x1, y1, b = self.rects[n]
             c.create_line(x0 + 3, y1 - 3, x1 - 3, y1 - 3, fill="#58a")
 
@@ -441,8 +450,7 @@ class Piano:
         lo = self.base
         parts = [conn, "keys %s%d-%s%d" % (NAMES[lo % 12], lo // 12 - 1, NAMES[(lo + 31) % 12], (lo + 31) // 12 - 1),
                  "velocity %d (Up/Down)" % self.vel, "sustain %s (Space)" % ("DOWN" if self.sustain else "up")]
-        if self.mode_name:
-            parts.append("animation: %s" % self.mode_name)
+        parts.append("scene: %s" % self.scene_name)
         if self.song is not None:
             now = min(time.monotonic() - self.song_t0, self.song_len)
             parts.append("playing %s %d:%02d / %d:%02d" % (self.song_name, now // 60, now % 60,
