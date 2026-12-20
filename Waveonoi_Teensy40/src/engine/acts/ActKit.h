@@ -36,6 +36,23 @@ inline float fatan2t(float y, float x) {
   return r * (1.f / kTau);
 }
 
+// Which junction every LED and line belongs to, for acts that grow something
+// out of the junctions along their lines: the rays of a star, the petals of
+// a flower. A junction is a node where three lines meet; it has no LED of its
+// own, only the end LEDs of those lines.
+struct JunctionMap {
+  uint8_t ofLed[kMaxLeds];                   // the junction an end LED sits at, 0xFF along a line
+  uint8_t endA[kMaxEdges], endB[kMaxEdges];  // the junctions a line runs between, 0xFF = an open end
+  uint16_t led[kMaxNodes];                   // one of the LEDs at each junction, kNone if the node is not one
+  void build(const WallMap& m);
+};
+
+// The same wall for every act, so they share one (each builds it when it starts).
+JunctionMap& junctionMap();
+
+// The junction nearest to a point, -1 if the wall has none.
+int nearestJunction(const WallMap& m, float u, float v);
+
 // A coarse grid laid over the wall, for fields that are too slow to compute
 // for every LED (noise): fill the grid, then read it smoothly per LED.
 struct CoarseGrid {
@@ -67,5 +84,9 @@ struct CoarseGrid {
     return lerpf(lerpf(p[0], p[1], tx), lerpf(p[w], p[w + 1], tx), ty);
   }
 };
+
+// Memory for a CoarseGrid that an act fills and reads within one call of
+// render(). Nothing in it lasts from frame to frame, so acts can share it.
+float* scratchGrid();
 
 }  // namespace wv

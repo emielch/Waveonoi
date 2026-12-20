@@ -34,8 +34,15 @@ const Gradient kPalettes[] = {
     {"Candy", 5, {{10.f, 0}, {11.3f, 0.15f}, {1.6f, 0.2f}, {5.2f, 0.2f}, {8.5f, 0}}},
     {"Royal", 5, {{1.f, 0}, {1.8f, 0}, {2.f, 0.25f}, {9.5f, 0}, {8.f, 0}}},
     {"Prism", 8, {{0, 0}, {1.7f, 0}, {3.4f, 0}, {5.1f, 0}, {6.9f, 0}, {8.6f, 0}, {10.3f, 0}, {12.f, 0}}},
+    // Christmas: five stops each, the five lights of a string (Show::light)
+    {"Classic", 5, {{0.f, 0}, {1.8f, 0}, {4.f, 0}, {6.7f, 0}, {1.7f, 0.4f}}},
+    {"Holly", 5, {{0.f, 0}, {11.7f, 0}, {1.7f, 0.45f}, {4.f, 0}, {4.4f, 0}}},
+    {"Candlelight", 5, {{0.9f, 0}, {1.5f, 0.1f}, {1.8f, 0.4f}, {1.6f, 0.6f}, {1.2f, 0.05f}}},
+    {"Frost", 5, {{7.f, 0}, {6.3f, 0.25f}, {5.5f, 0.6f}, {6.f, 1.f}, {6.6f, 0.1f}}},
+    {"Tinsel", 5, {{0.f, 0}, {1.8f, 0.1f}, {6.f, 0.9f}, {1.9f, 0.15f}, {11.5f, 0}}},
 };
 constexpr int kPaletteCount = sizeof(kPalettes) / sizeof(kPalettes[0]);
+constexpr int kPartyPalettes = 12;  // the rest are the Christmas palettes
 
 RGBf sample(const Gradient& g, float t) {
   float x = clampf(t, 0.f, 1.f) * (g.n - 1);
@@ -49,12 +56,17 @@ RGBf sample(const Gradient& g, float t) {
 // ---------------------------------------------------------------- acts
 
 Act* (*const kFactories[])() = {
-    // across the whole wall
+    // the party, across the whole wall
     actOrbs, actLava, actAurora, actPlasma, actMandala, actPond, actFlames, actComets, actStripes, actFireworks, actSwarm,
-    // along the lines and cells of the network
+    // the party, along the lines and cells of the network
     actMosaic, actFlow, actPainters, actInk, actRain, actSnakes, actNeon, actSynapses,
+    // Christmas, across the whole wall
+    actTree, actSnow, actBaubles, actStars,
+    // Christmas, along the lines and cells of the network
+    actGarland, actCandles, actHolly, actEmbers,
 };
 constexpr int kActs = sizeof(kFactories) / sizeof(kFactories[0]);
+constexpr int kPartyActs = 19;  // the rest are the Christmas acts
 Act* acts[kActs];
 
 Frame scratch WV_BIG;            // an act draws here, the show blends it into the wall
@@ -67,8 +79,10 @@ bool enabled(const Engine& e, int a) { return !(e.settings.actsOff >> a & 1); }
 
 int Show::actCount() { return kActs; }
 const char* Show::actName(int a) { return a >= 0 && a < kActs ? kFactories[a]()->name() : "?"; }
+bool Show::actXmas(int a) { return a >= kPartyActs; }
 int Show::paletteCount() { return kPaletteCount; }
 const char* Show::paletteName(int p) { return p >= 0 && p < kPaletteCount ? kPalettes[p].name : "?"; }
+bool Show::paletteXmas(int p) { return p >= kPartyPalettes; }
 
 RGBf Show::color(float t) const {
   float x = clampf(t, 0.f, 1.f) * kLut;
@@ -95,6 +109,7 @@ void Show::buildLut() {
 
 void Show::reset(Engine& e) {
   static_assert(kActs <= kMaxActs, "raise Show::kMaxActs");
+  static_assert(kPartyActs < kActs && kPartyPalettes < kPaletteCount, "both programmes need acts and palettes");
   for (int k = 0; k < kActs; k++) acts[k] = kFactories[k]();
   // (the field cache was reset too: acts drop their slots in start())
   running = false;
@@ -102,37 +117,44 @@ void Show::reset(Engine& e) {
   level = 0.f;
   time = actT = 0.f;
   fadeP = 1.f;
-  bagPos = kMaxActs;
+  bagPos = bagN = 0;
   palTo = -1;
   scratch.n = e.map.n;
 }
 
-// Acts come out of a shuffled bag, so each one plays once per round.
+// Acts come out of a shuffled bag, so each one plays once per round. The bag
+// holds the acts of the programme that is on.
 int Show::pick(Engine& e) {
+  const int first = xmas ? kPartyActs : 0, count = xmas ? kActs - kPartyActs : kPartyActs;
   for (int tries = 0; tries < 2; tries++) {
-    for (; bagPos < kActs; bagPos++)
+    for (; bagPos < bagN; bagPos++)
       if (enabled(e, bag[bagPos])) return bag[bagPos++];
-    for (int k = 0; k < kActs; k++) bag[k] = (uint8_t)k;
-    for (int k = kActs - 1; k > 0; k--) {
+    bagN = count;
+    for (int k = 0; k < count; k++) bag[k] = (uint8_t)(first + k);
+    for (int k = count - 1; k > 0; k--) {
       int j = e.rng.below(k + 1);
       uint8_t t = bag[k];
       bag[k] = bag[j];
       bag[j] = t;
     }
     // not the same act twice in a row
-    for (int k = 1; k < kActs && bag[0] == cur; k++)
+    for (int k = 1; k < count && bag[0] == cur; k++)
       if (enabled(e, bag[k])) {
         bag[0] = bag[k];
         bag[k] = (uint8_t)cur;
       }
     bagPos = 0;
   }
-  return cur >= 0 ? cur : 0;  // every act is switched off: keep going with what there is
+  // every act of the programme is switched off: keep going with what there is
+  return cur >= 0 && actXmas(cur) == xmas ? cur : first;
 }
 
-int Show::pickPalette(Engine& e) {
-  int p = e.rng.below(kPaletteCount - 1);
-  return p >= palTo && palTo >= 0 ? p + 1 : p;
+// Another palette of the same programme.
+int Show::pickPalette(Engine& e, bool christmas) {
+  const int first = christmas ? kPartyPalettes : 0, count = christmas ? kPaletteCount - kPartyPalettes : kPartyPalettes;
+  if (palTo < first || palTo >= first + count) return first + e.rng.below(count);
+  int p = first + e.rng.below(count - 1);
+  return p >= palTo ? p + 1 : p;
 }
 
 void Show::go(Engine& e, int a) {
@@ -254,7 +276,12 @@ void Show::setupHandOver(Engine& e) {
   }
 }
 
-void Show::update(Engine& e, float dt, bool on) {
+void Show::update(Engine& e, float dt, bool on, bool christmas) {
+  if (christmas != xmas) {  // the other programme: its acts take over
+    xmas = christmas;
+    bagPos = bagN = 0;
+    if (running && lockedAct < 0) go(e, pick(e));
+  }
   float target = on ? 1.f : 0.f;
   level += (target - level) * (1.f - fexp(-dt / (on ? 1.5f : 0.45f)));
   if (!on && level < 0.003f) {
@@ -264,15 +291,16 @@ void Show::update(Engine& e, float dt, bool on) {
   }
   if (!running) {
     running = true;
-    if (palTo < 0) {
-      palTo = lockedPal >= 0 ? lockedPal : e.rng.below(kPaletteCount);
+    int a = lockedAct >= 0 ? lockedAct : pick(e);
+    if (palTo < 0 || (lockedPal < 0 && paletteXmas(palTo) != actXmas(a))) {
+      palTo = lockedPal >= 0 ? lockedPal : pickPalette(e, actXmas(a));
       palFrom = palTo;
       palBlend = 1.f;
       palT = 0.f;
       palLen = e.rng.range(40.f, 70.f);
     }
     buildLut();
-    go(e, lockedAct >= 0 ? lockedAct : pick(e));
+    go(e, a);
   }
   time += dt;
   actT += dt;
@@ -291,15 +319,17 @@ void Show::update(Engine& e, float dt, bool on) {
     go(e, pick(e));
   }
 
-  // The palette changes on its own clock, but not while acts hand over.
+  // The palette changes on its own clock, but not while acts hand over. An
+  // act of the other programme brings one of its own palettes along.
   int want = -1;
   if (palBlend < 1.f) {
     palBlend = minf(1.f, palBlend + dt / 7.f);
     buildLut();
   } else if (lockedPal >= 0) {
     if (palTo != lockedPal) want = lockedPal;
-  } else if (palT > palLen && prev < 0 && actT > 6.f && (lockedAct >= 0 || actT < actLen - 10.f)) {
-    want = pickPalette(e);
+  } else if (paletteXmas(palTo) != actXmas(cur) ||
+             (palT > palLen && prev < 0 && actT > 6.f && (lockedAct >= 0 || actT < actLen - 10.f))) {
+    want = pickPalette(e, actXmas(cur));
   }
   if (want >= 0) {
     palFrom = palTo;

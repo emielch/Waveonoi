@@ -18,8 +18,16 @@ constexpr uint16_t kNone = 0xFFFF;
 
 // Large buffers go to the Teensy's second RAM bank (OCRAM). That memory is
 // not zeroed at boot, so every user clears its buffer explicitly.
+//
+// The Teensy copies its code to RAM at boot, in blocks of 32 KB taken from
+// the first RAM bank, and both banks are nearly full. WV_FLASH leaves a
+// function in flash instead. The processor's cache makes a loop that runs
+// from flash about as fast as one in RAM, as long as not too much flash code
+// runs in one frame (the cache holds 32 KB).
 #if defined(__IMXRT1062__)
 #define WV_BIG __attribute__((section(".dmabuffers"), used))
+#define WV_FLASH __attribute__((section(".flashmem")))
 #else
 #define WV_BIG
+#define WV_FLASH
 #endif

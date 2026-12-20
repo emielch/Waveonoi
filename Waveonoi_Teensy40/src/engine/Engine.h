@@ -12,7 +12,8 @@
 //   Instruments (instruments/*.cpp) draw the notes routed to them
 //   Layers    keys glow, atmosphere, accent flash, exposure control
 //   Standby   the dream while nobody plays
-//   Show      party mode: animations that play by themselves instead
+//   Show      party mode and Christmas mode: animations that play by
+//             themselves instead
 #pragma once
 #include "Colors.h"
 #include "Config.h"
@@ -43,7 +44,8 @@ struct Settings {
   float brightness;   // 0..1 master
   float idleSeconds;  // silence before the standby dream (or the show) starts
   uint8_t party;      // 1 = party mode: the show plays while nobody plays the piano
-  uint8_t spare[3];
+  uint8_t xmas;       // 1 = Christmas mode: the show plays its Christmas programme (party or not)
+  uint8_t spare[2];
   uint32_t actsOff;   // show acts left out of the rotation, one bit per act
 
   static constexpr uint32_t kMagic = 0x57564E33;    // "WVN3"
@@ -84,6 +86,8 @@ class Engine {
   const char* instrumentName(int i) const;
   void sceneChanged();  // called by the Director
   void setParty(bool on);  // party mode: the show instead of the standby dream
+  void setXmas(bool on);   // Christmas mode: the show's Christmas programme
+  void toggleParty();      // the party show on or off; it also takes over from Christmas
   const char* timerName(int k) const;  // instrument names, then the Timer slots
   uint32_t sceneChanges = 0;
 

@@ -27,9 +27,9 @@ const char* sceneSetting() {
 
 void printSettings() {
 	wv::Settings& s = engine.settings;
-	Serial.printf("scene %s  party %s  a0 %.1f  c8 %.1f  keyv %.1f  flipu %d  flipv %d  bri %d  idle %.0f  pc %s\n",
-	              sceneSetting(), s.party ? "on" : "off", s.keyA0U, s.keyC8U, s.keyV, s.flipU, s.flipV,
-	              (int)(s.brightness * 100 + 0.5f), s.idleSeconds, s.pcSwitch ? "on" : "off");
+	Serial.printf("scene %s  party %s  xmas %s  a0 %.1f  c8 %.1f  keyv %.1f  flipu %d  flipv %d  bri %d  idle %.0f  pc %s\n",
+	              sceneSetting(), s.party ? "on" : "off", s.xmas ? "on" : "off", s.keyA0U, s.keyC8U, s.keyV, s.flipU,
+	              s.flipV, (int)(s.brightness * 100 + 0.5f), s.idleSeconds, s.pcSwitch ? "on" : "off");
 }
 
 void printScenes() {
@@ -44,18 +44,22 @@ void printScenes() {
 
 void printActs() {
 	const wv::Show& sh = engine.show;
-	Serial.printf("party mode %s, acts %s\n", engine.settings.party ? "on" : "off",
-	              sh.locked() < 0 ? "take turns" : "locked");
-	for (int i = 0; i < wv::Show::actCount(); i++)
+	Serial.printf("party mode %s, Christmas mode %s, acts %s\n", engine.settings.party ? "on" : "off",
+	              engine.settings.xmas ? "on" : "off", sh.locked() < 0 ? "take turns" : "locked");
+	for (int i = 0; i < wv::Show::actCount(); i++) {
+		if (wv::Show::actXmas(i) && !wv::Show::actXmas(i - 1)) Serial.println("Christmas:");
 		Serial.printf("%c %2d  %-10s %s%s\n", sh.locked() == i ? '>' : ' ', i + 1, wv::Show::actName(i),
 		              engine.settings.actsOff >> i & 1 ? "(skipped) " : "", sh.act() == i ? "(playing)" : "");
+	}
 }
 
 void printPalettes() {
 	const wv::Show& sh = engine.show;
-	for (int i = 0; i < wv::Show::paletteCount(); i++)
+	for (int i = 0; i < wv::Show::paletteCount(); i++) {
+		if (wv::Show::paletteXmas(i) && !wv::Show::paletteXmas(i - 1)) Serial.println("Christmas:");
 		Serial.printf("%c %2d  %-13s %s\n", sh.lockedPalette() == i ? '>' : ' ', i + 1, wv::Show::paletteName(i),
 		              sh.palette() == i ? "(now)" : "");
+	}
 }
 
 void printStat() {
@@ -99,6 +103,7 @@ void printHelp() {
 	    "scene [n|auto]  list scenes / always scene n / follow the music (default)\n"
 	    "solo [n|off]    every note to one instrument (for tuning) / list instruments\n"
 	    "party           party mode on/off: the wall plays a show by itself while nobody plays\n"
+	    "xmas            Christmas mode on/off: the show plays its Christmas acts instead\n"
 	    "act [n|auto]    list the show's acts / stay on act n / let them take turns\n"
 	    "skip <n>        leave act n out of the show, or put it back\n"
 	    "next            move on to another act now\n"
@@ -123,8 +128,8 @@ void printHelp() {
 	    "save            store settings now\n"
 	    "defaults        restore default settings\n"
 	    "On the piano: hold A0 + B0 and tap C4 = automatic, D4, E4, F4, ... = always scene 1, 2, 3, ...;\n"
-	    "C8 toggles the demo, B7 toggles party mode. The soft or sostenuto pedal moves on to another\n"
-	    "scene (or, during the show, to another act).");
+	    "C8 toggles the demo, B7 party mode, A7 the rainbow LED check, G7 Christmas mode. The soft or\n"
+	    "sostenuto pedal moves on to another scene (or, during the show, to another act).");
 }
 
 void runCommand(char* line) {
@@ -152,8 +157,12 @@ void runCommand(char* line) {
 		engine.setSolo(!strcmp(arg, "off") ? -1 : atoi(arg) - 1);
 		Serial.printf("solo %s\n", engine.director.soloInst() < 0 ? "off" : engine.instrumentName(engine.director.soloInst()));
 	} else if (!strcmp(cmd, "party")) {
-		engine.setParty(!s.party);
+		engine.toggleParty();
 		if (s.party) engine.sinceNote = 1e6f;  // no need to wait for the idle time
+		changed = true;
+	} else if (!strcmp(cmd, "xmas") || !strcmp(cmd, "christmas")) {
+		engine.setXmas(!s.xmas);
+		if (s.xmas) engine.sinceNote = 1e6f;
 		changed = true;
 	} else if (!strcmp(cmd, "act")) {
 		if (arg) engine.show.lock(engine, !strcmp(arg, "auto") ? -1 : atoi(arg) - 1);

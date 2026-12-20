@@ -13,8 +13,9 @@
 //   sim soak       <target> <hours> [fps]                       run the show for hours, statistics per act
 //
 // <target> auto | a scene name (lanterns, storm, ...) | solo:<instrument> (solo:veins)
-//          | party[@palette] (the show) | act:<name>[@palette] (one act of the show)
-//          | tour[:seconds] (every act of the show in turn, 14 s each)
+//          | party[@palette] (the show) | xmas[@palette] (the Christmas show)
+//          | act:<name>[@palette] (one act of either)
+//          | tour[:seconds] | xmastour[:seconds] (every act of the show in turn, 14 s each)
 // <script> single | chord | run | pedal | hold | standby | idle | visit | demo | path/to/file.mid
 #include <algorithm>
 #include <chrono>
@@ -422,6 +423,20 @@ static void motionStep(double dt) {
 }
 
 static double tourSeconds = 0;  // > 0: the show's acts in order, this long each, each with another palette
+static bool tourXmas = false;   // the Christmas acts and palettes instead of the party's
+
+// Step k of the tour: every act of the programme in turn, and a palette of that programme.
+static void tourStep(int k) {
+  std::vector<int> acts, pals;
+  for (int a = 0; a < Show::actCount(); a++)
+    if (Show::actXmas(a) == tourXmas) acts.push_back(a);
+  for (int p = 0; p < Show::paletteCount(); p++)
+    if (Show::paletteXmas(p) == tourXmas) pals.push_back(p);
+  int a = acts[k % acts.size()];
+  if (engine.show.locked() == a) return;
+  engine.show.lock(engine, a);
+  engine.show.lockPalette(pals[k * (pals.size() % 5 ? 5 : 2) % pals.size()]);
+}
 
 struct Runner {
   double t = 0;
@@ -434,13 +449,7 @@ struct Runner {
   void advanceTo(double target) {
     while (t + kStep <= target + 1e-9) {
       while (next < events.size() && events[next].t <= t) dispatch(events[next++]);
-      if (tourSeconds > 0) {
-        int k = (int)(t / tourSeconds);
-        if (engine.show.locked() != k % Show::actCount()) {
-          engine.show.lock(engine, k % Show::actCount());
-          engine.show.lockPalette(k * 5 % Show::paletteCount());
-        }
-      }
+      if (tourSeconds > 0) tourStep((int)(t / tourSeconds));
       gNow = t;
       uint32_t before[kTimers];
       memcpy(before, engine.timers, sizeof before);
@@ -480,11 +489,15 @@ static std::string squash(std::string n) {  // lower case, letters and digits on
   return n;
 }
 
-// party[@palette] | act:<name>[@palette] | tour[:seconds]: the show, one act of it, or all acts in order
+// party[@palette] | xmas[@palette] | act:<name>[@palette] | tour[:seconds] | xmastour[:seconds]:
+// the show or its Christmas programme, one act, or all acts of a programme in order
 static bool applyShowTarget(std::string t) {
-  if (t.rfind("tour", 0) == 0) {
-    tourSeconds = t.size() > 5 ? atof(t.c_str() + 5) : 14.0;
+  if (t.rfind("tour", 0) == 0 || t.rfind("xmastour", 0) == 0) {
+    size_t colon = t.find(':');
+    tourSeconds = colon != std::string::npos ? atof(t.c_str() + colon + 1) : 14.0;
+    tourXmas = t[0] == 'x';
     engine.settings.party = 1;
+    engine.settings.xmas = tourXmas;
     return tourSeconds > 0;
   }
   size_t at = t.find('@');
@@ -504,6 +517,9 @@ static bool applyShowTarget(std::string t) {
       if (squash(Show::actName(a)).rfind(n, 0) == 0) found = a;
     if (found < 0) return false;
     engine.show.lock(engine, found);
+    engine.settings.xmas = Show::actXmas(found);
+  } else if (t == "xmas") {
+    engine.settings.xmas = 1;
   } else if (t != "party") {
     return false;
   }
@@ -511,9 +527,10 @@ static bool applyShowTarget(std::string t) {
   return true;
 }
 
-// auto | <scene> | solo:<instrument> | party | act:<name>; returns false if unknown
+// auto | <scene> | solo:<instrument> | party | xmas | act:<name> | tour | xmastour; returns false if unknown
 static bool applyTarget(const std::string& t) {
-  if (t.rfind("party", 0) == 0 || t.rfind("act:", 0) == 0 || t.rfind("tour", 0) == 0) return applyShowTarget(t);
+  for (const char* show : {"party", "xmas", "act:", "tour"})
+    if (t.rfind(show, 0) == 0) return applyShowTarget(t);
   if (t == "auto") {
     engine.setScene(0);
     engine.setSolo(-1);
@@ -803,8 +820,8 @@ static int cmdSoak(double hours, double fps) {
   printf("act        plays   min   light  (min   max)   lit%%  motion  hue-spread  expo  limited%%  dark%%  still%%   us/frame (max)\n");
   for (int a = 0; a < Show::actCount(); a++) {
     const Stat& st = stat[a];
-    if (!st.frames) {
-      printf("%-10s never played\n", Show::actName(a));
+    if (!st.frames) {  // (the other programme's acts are not expected to)
+      if (Show::actXmas(a) == (engine.settings.xmas != 0)) printf("%-10s never played\n", Show::actName(a));
       continue;
     }
     double n = (double)st.frames, spreadN = std::max(1.0, st.secs / 20.0);
@@ -827,18 +844,23 @@ int main(int argc, char** argv) {
             "  sim sheet <target> <script> <out.png> <t1,t2,...>\n  sim storyboard <target> <script> <out.png> [frames]\n"
             "  sim analyze <target> <script> [every]\n  sim bench <target> <script>\n  sim export <script> <out.mid> [seconds]\n"
             "  sim soak <target> <hours> [fps]\n"
-            "targets: auto | solo:<instrument> | party[@palette] | act:<name>[@palette] | tour[:seconds] | scene:");
+            "targets: auto | solo:<instrument> | party[@palette] | xmas[@palette] | act:<name>[@palette]\n"
+            "         | tour[:seconds] | xmastour[:seconds] | scene:");
     for (int k = 0; k < Director::sceneCount(); k++) fprintf(stderr, " %s", Director::scene(k).name);
-    fprintf(stderr, "\nacts:");
-    for (int k = 0; k < Show::actCount(); k++) fprintf(stderr, " %s", Show::actName(k));
-    fprintf(stderr, "\npalettes:");
-    for (int k = 0; k < Show::paletteCount(); k++) fprintf(stderr, " %s", Show::paletteName(k));
+    for (int x = 0; x < 2; x++) {
+      fprintf(stderr, x ? "\nChristmas acts:" : "\nacts:");
+      for (int k = 0; k < Show::actCount(); k++)
+        if (Show::actXmas(k) == (x != 0)) fprintf(stderr, " %s", Show::actName(k));
+      fprintf(stderr, x ? "\nChristmas palettes:" : "\npalettes:");
+      for (int k = 0; k < Show::paletteCount(); k++)
+        if (Show::paletteXmas(k) == (x != 0)) fprintf(stderr, " %s", Show::paletteName(k));
+    }
     fprintf(stderr, "\nscripts: single | chord | run | pedal | hold | standby | idle | visit | demo | file.mid\n");
     return 1;
   }
   Settings s;
   s.setDefaults();
-  s.party = 0;  // the show only for the party and act: targets
+  s.party = 0;  // the show only for the party, xmas, act: and tour targets
   if (const char* seed = getenv("WV_SEED")) engine.rng.s = (uint32_t)strtoul(seed, nullptr, 0) | 1;
   engine.begin(wallData, s);
   engine.clock = hostMicros;

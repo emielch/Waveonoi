@@ -29,6 +29,15 @@ void parseSerial() {
 	if (messID == 3) parseTimer();
 	if (messID == 4) parseScene();
 	if (messID == 5) parseParty();
+	if (messID == 6) parseXmas();
+}
+
+void parseXmas() {  // "6,<0|1>": Christmas mode off / on
+	char* tok = strtok(0, ",");
+	if (!tok) return;
+	engine.setXmas(atoi(tok) != 0);
+	if (engine.settings.xmas) engine.sinceNote = 1e6f;
+	saveSettings();
 }
 
 void parseParty() {  // "5,<0|1>": party mode off / on

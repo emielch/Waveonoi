@@ -2,10 +2,11 @@
 //
 // MIDI from the piano (DIN on Serial4 / pin 16, or USB MIDI) drives the
 // animation engine in src/engine. In party mode (the default) the wall plays
-// a show by itself whenever nobody plays, from the moment it is switched on.
+// a show by itself whenever nobody plays, from the moment it is switched on;
+// in Christmas mode that show is the Christmas one.
 // Other files in this sketch:
 //   Midi.ino     MIDI in from the piano (and out to it), USB MIDI
-//   Console.ino  USB serial commands (calibration, scenes, party mode, stat, ...)
+//   Console.ino  USB serial commands (calibration, scenes, party and Christmas mode, stat, ...)
 //   Serial.ino   link to the ESP32 web server on Serial1
 //   Time.ino     clock and on/off timer helpers
 
@@ -119,6 +120,7 @@ void loadSettings() {
 	if (!ok) s.setDefaults();
 	if (s.scene > wv::Director::sceneCount()) s.scene = 0;
 	s.party = s.party ? 1 : 0;
+	s.xmas = s.xmas ? 1 : 0;
 	engine.settings = s;
 }
 

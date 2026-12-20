@@ -26,7 +26,8 @@ void Settings::setDefaults() {
   brightness = 1.f;
   idleSeconds = 20.f;
   party = 1;
-  spare[0] = spare[1] = spare[2] = 0;
+  xmas = 0;
+  spare[0] = spare[1] = 0;
   actsOff = 0;
 }
 
@@ -40,9 +41,11 @@ bool Settings::upgrade() {
     keyC8U += 7.f;
     scene = 0;
   }
-  // v3 added party mode, on by default
+  // v3 added party mode, on by default (and later Christmas mode, in a
+  // byte that was zero until then: off)
   party = 1;
-  spare[0] = spare[1] = spare[2] = 0;
+  xmas = 0;
+  spare[0] = spare[1] = 0;
   actsOff = 0;
   magic = kMagic;
   return true;
@@ -123,8 +126,16 @@ void Engine::sceneChanged() { sceneChanges++; }
 
 void Engine::setParty(bool on) {
   settings.party = on ? 1 : 0;
+  if (on) settings.xmas = 0;  // the party show, not the Christmas one
   flashT = 0.f;
 }
+
+void Engine::setXmas(bool on) {
+  settings.xmas = on ? 1 : 0;
+  flashT = 0.f;
+}
+
+void Engine::toggleParty() { setParty(!settings.party || settings.xmas); }
 
 const char* Engine::timerName(int k) const {
   if (k < kInstrumentCount) return instrumentName(k);
@@ -141,7 +152,7 @@ static int whiteIndex(int note) {
 
 // Hold A0 + B0 and tap a white key: C4 = automatic scenes, D4 = always the
 // first scene, E4 the second, ... C8 starts or stops the demo pianist, B7
-// switches party mode on or off, A7 switches the rainbow LED check on or off.
+// switches party mode on or off, A7 the rainbow LED check, G7 Christmas mode.
 bool Engine::gesture(int note) {
   if (!keyDown[kLowKey] || !keyDown[kLowKey + 2] || note == kLowKey || note == kLowKey + 2)
     return false;
@@ -153,13 +164,18 @@ bool Engine::gesture(int note) {
     flashT = 0.f;
     return true;
   }
-  if (note == kHighKey - 1) {
-    setParty(!settings.party);
+  if (note == kHighKey - 1) {  // B7
+    toggleParty();
     settingsDirty = true;
     return true;
   }
   if (note == kHighKey - 3) {  // A7
     test = test == kTestRainbow ? kTestOff : kTestRainbow;
+    return true;
+  }
+  if (note == kHighKey - 5) {  // G7
+    setXmas(!settings.xmas);
+    settingsDirty = true;
     return true;
   }
   int w = whiteIndex(note);
@@ -430,8 +446,9 @@ void Engine::render(float dt) {
     pres[i] += (t - pres[i]) * (1.f - fexp(-dt / (t > pres[i] ? 0.5f : 3.f)));
   }
   bool idle = sinceNote > settings.idleSeconds && !anySounding() && !demo.active() && test == kTestOff;
-  standby.update(*this, dt, idle && !settings.party);
-  show.update(*this, dt, idle && settings.party);
+  bool showTime = settings.party || settings.xmas;
+  standby.update(*this, dt, idle && !showTime);
+  show.update(*this, dt, idle && showTime, settings.xmas);
 
   frame.clear();
   if (test != kTestOff) {

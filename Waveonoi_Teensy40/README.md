@@ -4,7 +4,7 @@ Teensy 4.0 firmware for the Voronoi LED wall (1761 WS2811 LEDs on 8 OctoWS2811
 outputs). The wall listens to the piano through MIDI and plays along: every key
 lights the wall right behind it, and the whole wall follows the piece, from
 quiet and sparse to intense and full. When nobody plays, the wall puts on a
-show of its own (party mode).
+show of its own (party mode), or its Christmas programme (Christmas mode).
 
 ## Party mode: the show
 
@@ -62,6 +62,39 @@ On the piano: hold **A0 + B0** and tap **B7** to switch party mode off or on
 (the show then starts after the idle time). During the show the **soft or
 sostenuto pedal** moves on to another act.
 
+## Christmas mode
+
+The same show with a programme of its own for December: eight acts and five
+palettes that only play in Christmas mode, while the party acts and palettes
+stay away. Everything else works as in party mode: it starts by itself, the
+acts take turns and hand over the same way, the piano interrupts it, and
+`act`, `skip`, `next`, `pal` and the pedal do what they do there.
+
+| Act | |
+|---|---|
+| Tree | a Christmas tree as tall as the wall grows from the ground up, its lights come on, the star is lit; then the lights run through their programmes while snow falls around it |
+| Snow | flakes drift down the lines, settle on the level ones and on the ground, and slide off when a line carries too much; now and then a gust |
+| Baubles | four big glass balls hang on threads and swing in the draught, each with a band and a gleam |
+| Stars | a winter night: every junction a twinkling star, one great star that sends out rings of gold, shooting stars, and now and then a sleigh with a red nose in front |
+| Garland | the whole network is a string of coloured bulbs on a fir-green wire, with a controller box: chase, one colour at a time, waves, twinkle, fill |
+| Candles | every cell is a lantern; the flame is passed from one to the next, candles burn down and are lit again, a draught blows a few out |
+| Holly | green boughs with red berries at every junction; here and there a cluster opens into a red flower with a heart of gold |
+| Embers | the fire has burned down: the lines glow like coals, a breath of air makes them flare, a coal pops and a spark flies up |
+
+The palettes are sets of five lights: Classic (red, gold, green, blue, warm
+white), Holly (red, deep red, warm white, green), Candlelight (ambers and
+warm whites), Frost (blues and icy whites) and Tinsel (red, gold, crimson and
+silver white). Tree, Baubles and Garland take their colours from them; the other
+acts have colours of their own (snow is white, coals are red).
+
+Switching it on and off:
+- console: `xmas` (or `christmas`). It is stored, so the wall comes back in
+  Christmas mode after a power cut.
+- piano: hold **A0 + B0** and tap **G7**.
+- Christmas mode goes before party mode. `party` (or **B7**) while Christmas
+  mode is on switches back to the party show; `xmas` again goes back to
+  whatever was on before (the party show or the standby dream).
+
 ## How it follows the music
 
 - **Calm, medium, intense.** The wall estimates how intense the playing is from
@@ -112,6 +145,7 @@ Hold **A0 + B0** (the two lowest white keys) and tap:
 - **C8** (the very top key): start or stop the built-in demo pianist.
 - **B7** (the white key below it): party mode off or on.
 - **A7** (the white key below that): rainbow LED check on or off (see below).
+- **G7** (the next white key down): Christmas mode off or on.
 
 The wall flashes to confirm. A **soft or sostenuto pedal** (if connected) moves
 on to another scene right away.
@@ -199,6 +233,7 @@ Other commands:
 - `bri`: brightness.
 - `idle`: seconds of silence before the show (or the standby dream) starts.
 - `party`, `act`, `skip`, `next`, `pal`: the show, see Party mode.
+- `xmas`: Christmas mode off or on, see Christmas mode.
 - `pc`: let MIDI program changes select the scene.
 - `mon`: MIDI monitor.
 
@@ -224,8 +259,9 @@ Notes played on the piano are also passed on to USB, so a performance can be
 recorded on the computer (`arecordmidi -p <teensy port> take.mid`) and replayed
 in the simulator.
 
-The ESP32 link gets two new messages: `4,<n>` selects scene n (0 = automatic)
-and `5,<0|1>` switches party mode off or on.
+The ESP32 link gets three new messages: `4,<n>` selects scene n (0 =
+automatic), `5,<0|1>` switches party mode off or on and `6,<0|1>` does the
+same for Christmas mode.
 
 ## Simulator
 
@@ -248,11 +284,15 @@ sim/sim video party idle out/party.mp4 300 clean     # five minutes of the show
 sim/sim video tour idle out/tour.mp4 266 clean       # every act of the show, 14 s each
 sim/sim sheet act:mosaic@neon idle out/m.png 5,10,15 # one act in one palette
 sim/sim soak party 4                                 # 4 hours of show: statistics per act
+sim/sim video xmas idle out/xmas.mp4 300 clean       # five minutes of the Christmas programme
+sim/sim video xmastour idle out/xt.mp4 112 clean     # every Christmas act, 14 s each
+sim/sim sheet act:tree@frost idle out/t.png 5,10,15  # a Christmas act in one palette
+sim/sim soak xmas 4                                  # the same statistics for Christmas mode
 ```
 
 Targets: `auto`, a scene name (`lanterns`, `storm`, ...), `solo:<effect>`
-(`solo:veins`), or for the show `party`, `act:<name>` and `tour`, each with an
-optional `@<palette>`. Scripts: `single`, `chord`, `run`, `pedal`, `hold` (held
+(`solo:veins`), or for the show `party`, `xmas`, `act:<name>`, `tour` and
+`xmastour`, each with an optional `@<palette>`. Scripts: `single`, `chord`, `run`, `pedal`, `hold` (held
 keys), `standby` (five idle minutes, then a key), `idle` (nobody plays),
 `visit` (a few notes in the middle of the show), `demo`, or a path to any
 `.mid` file. The simulator keeps party mode off unless the target asks for it.
@@ -286,8 +326,14 @@ the speakers and the on-screen keys together.
   - `Palette`: colour from the harmony.
   - `Director`: the scenes and when to change them.
   - `Standby`: the dream.
-  - `Show`: party mode: the acts' turns and hand-overs, the palettes.
-  - `acts/`: one file per act of the show.
+  - `Show`: party and Christmas mode: the acts' turns and hand-overs, the
+    palettes, and which of them belong to which programme.
+  - `acts/`: one file per act of the show; `ActKit` has what they share.
+  - `Config.h`: sizes, and where things live on the Teensy. Both RAM banks
+    are nearly full: large buffers go to the second one (`WV_BIG`, not zeroed
+    at power-up, so every act fills its own in `start()`), and the Christmas
+    acts' code stays in flash (`WV_FLASH`) instead of being copied to RAM.
+    `pio run` prints what is left; keep some 30 KB free in each bank.
   - `Engine`: notes and envelopes, routing, held-key pulses, keys glow,
     atmosphere, brightness limiter, test patterns, output.
   - `instruments/`: one file per effect.

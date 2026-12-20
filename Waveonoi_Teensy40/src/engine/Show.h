@@ -6,6 +6,9 @@
 // palettes that change on their own clock, so an act looks different every
 // time it comes round. Playing the piano interrupts the show; it returns
 // after the idle time.
+//
+// The show has two programmes, each with its own acts and palettes: the party
+// and Christmas (Christmas mode, `xmas` in the console).
 #pragma once
 #include "Colors.h"
 #include "Config.h"
@@ -28,13 +31,16 @@ class Act {
 
 class Show {
  public:
+  // Acts and palettes of both programmes: the party's first, then Christmas.
   static int actCount();
   static const char* actName(int a);
+  static bool actXmas(int a);
   static int paletteCount();
   static const char* paletteName(int p);
+  static bool paletteXmas(int p);
 
   void reset(Engine& e);
-  void update(Engine& e, float dt, bool on);
+  void update(Engine& e, float dt, bool on, bool christmas);
   void render(Engine& e, Frame& f, float dt);
 
   void next(Engine& e);         // move on to another act now
@@ -53,18 +59,21 @@ class Show {
   // The palette, for the acts.
   RGBf color(float t) const;  // from one end to the other, t clamped to 0..1
   RGBf wrap(float t) const;   // as a seamless loop: there and back once per unit of t
+  // A Christmas palette is a set of five lights, like the bulbs on a string.
+  RGBf light(int k) const { return color((k % 5) * 0.25f); }
 
  private:
   static constexpr int kLut = 64;
-  static constexpr int kMaxActs = 24;
+  static constexpr int kMaxActs = 32;  // one bit each in Settings::actsOff
   RGBf lut[kLut + 2];
 
   bool running = false;
   int cur = -1, prev = -1;  // act playing (or coming in), act going out
+  bool xmas = false;  // the programme: Christmas instead of the party
   int lockedAct = -1;
   float actT = 0.f, actLen = 60.f;
   uint8_t bag[kMaxActs];
-  int bagPos = kMaxActs;
+  int bagPos = 0, bagN = 0;
 
   // hand-over from prev to cur: every LED switches at its own moment
   float fadeP = 1.f, fadeDur = 4.f, fadeSoft = 1.f, fadeEdge = 0.f;
@@ -73,7 +82,7 @@ class Show {
   float palBlend = 1.f, palT = 0.f, palLen = 50.f;
 
   int pick(Engine& e);
-  int pickPalette(Engine& e);
+  int pickPalette(Engine& e, bool christmas);
   void go(Engine& e, int a);
   void halt(Engine& e);
   void setupHandOver(Engine& e);
@@ -99,5 +108,14 @@ Act* actRain();
 Act* actSnakes();
 Act* actNeon();
 Act* actSynapses();
+
+Act* actTree();
+Act* actSnow();
+Act* actBaubles();
+Act* actStars();
+Act* actGarland();
+Act* actCandles();
+Act* actHolly();
+Act* actEmbers();
 
 }  // namespace wv
